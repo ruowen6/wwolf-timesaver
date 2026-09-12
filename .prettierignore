@@ -1,0 +1,8 @@
+dist
+node_modules
+coverage
+package-lock.json
+artifacts
+docs/ruleset-template.md
+docs/ruleset-v1.md
+docs/werewolf-moderator-assistant-requirements.md
