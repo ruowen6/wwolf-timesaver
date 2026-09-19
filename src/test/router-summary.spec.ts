@@ -15,6 +15,7 @@ const prepareFinishedGame = (game: ReturnType<typeof useGameStore>) => {
   game.registerNightRole('witch', [5])
   game.registerNightRole('hunter', [6])
   game.confirmWolfTarget(7)
+  game.confirmSeerTarget(2)
   game.selections.witchSave = false
   game.resolveDemoNight()
   game.confirmDawn()
@@ -64,6 +65,18 @@ describe('路由恢复与摘要', () => {
     expect(game.events).toEqual([])
     expect(game.result).toBeNull()
     expect(() => JSON.stringify(game.$state)).not.toThrow()
+    wrapper.unmount()
+  })
+
+  it('关键事件依据最终身份同步显示行动者、目标与查验结果', async () => {
+    const { wrapper } = await mountView(SummaryView, '/summary', () =>
+      prepareFinishedGame(useGameStore()),
+    )
+    await nextTick()
+
+    expect(wrapper.text()).toContain('1、2、3 号普通狼人共同选择袭击 7 号村民')
+    expect(wrapper.text()).toContain('4 号预言家查验了 2 号普通狼人，结果为狼人')
+    expect(wrapper.text()).toContain('2 号普通狼人被记录为最终放逐玩家')
     wrapper.unmount()
   })
 })

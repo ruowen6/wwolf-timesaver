@@ -15,7 +15,7 @@ let screenshots = 0
 
 const assertViewport = async (page, name) => {
   const metrics = await page.evaluate(() => {
-    const interactive = [...document.querySelectorAll('button, a, [role="radio"]')]
+    const interactive = [...document.querySelectorAll('button, a, input, [role="radio"]')]
       .filter((element) => {
         const style = window.getComputedStyle(element)
         return style.display !== 'none' && style.visibility !== 'hidden'
@@ -28,6 +28,7 @@ const assertViewport = async (page, name) => {
           height: box.height,
         }
       })
+      .filter((item) => item.width > 0 && item.height > 0)
     return {
       width: window.innerWidth,
       scrollWidth: document.documentElement.scrollWidth,
@@ -50,7 +51,7 @@ const shot = async (page, name) => {
 const startSetup = async (page) => {
   await page.goto(baseURL)
   await page.getByTestId('create-game').click()
-  await page.getByRole('heading', { name: '先把今晚的规则说清楚' }).waitFor()
+  await page.getByRole('heading', { name: '先把今晚的板子配好' }).waitFor()
 }
 
 const confirmSetupDialog = async (page) => {
@@ -79,7 +80,7 @@ if (mode !== 'mobile') {
   await desktop.getByRole('heading', { name: '夜灯', exact: true }).waitFor()
   await shot(desktop, 'desktop-1280-home')
   await desktop.getByTestId('create-game').click()
-  await desktop.getByRole('heading', { name: '先把今晚的规则说清楚' }).waitFor()
+  await desktop.getByRole('heading', { name: '先把今晚的板子配好' }).waitFor()
   await shot(desktop, 'desktop-1280-setup')
   await desktop.close()
 
@@ -115,6 +116,12 @@ if (mode !== 'mobile') {
 if (mode !== 'overview') {
   const mobile375 = await browser.newPage({ viewport: { width: 375, height: 812 } })
   await startSetup(mobile375)
+  await mobile375.locator('[data-player-count="15"]').click()
+  await shot(mobile375, 'mobile-375-setup-player-count')
+  await mobile375.locator('[data-role-card="wolf"]').scrollIntoViewIfNeeded()
+  await shot(mobile375, 'mobile-375-setup-role-library')
+  await mobile375.locator('.rules-section').scrollIntoViewIfNeeded()
+  await shot(mobile375, 'mobile-375-setup-role-rules')
   await enterGame(mobile375)
   await mobile375.getByTestId('continue-game').click()
   await registerCurrentRole(mobile375, [1, 2, 3])

@@ -1,13 +1,22 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import AppButton from '@/components/common/AppButton.vue'
+import { useDualGameStore } from '@/stores/dualGame'
 import { useGameStore } from '@/stores/game'
 
 const router = useRouter()
 const game = useGameStore()
+const dualGame = useDualGameStore()
+const isDualMode = computed(() => game.mode === 'dual')
 
 const createGame = async () => {
   game.createGame()
+  if (isDualMode.value) {
+    dualGame.$reset()
+    await router.push('/dual/setup')
+    return
+  }
   await router.push('/setup')
 }
 </script>
@@ -32,16 +41,24 @@ const createGame = async () => {
       </div>
 
       <div class="home-copy">
-        <span class="product-pill">单机 · 单设备 · Phase 1</span>
+        <span class="product-pill">{{
+          isDualMode ? '双身份 · 规则定义中' : '单身份 · 单设备 · Phase 1'
+        }}</span>
         <h1>夜灯</h1>
         <p class="home-tagline">让每一句主持词，都在恰好的时候亮起。</p>
-        <p class="home-description">
+        <p v-if="!isDualMode" class="home-description">
           为线下狼人杀上帝准备的引导式助手。角色睁眼时同步登记身份，主持与记录一路完成。
         </p>
+        <p v-else class="home-description">
+          上牌先行、下牌接替。登记两张身份，跟随当前生效牌主持行动，并分别追踪每条生命。
+        </p>
         <AppButton block data-testid="create-game" @click="createGame">
-          创建新游戏
+          {{ isDualMode ? '开始双身份 Mock' : '创建新游戏' }}
           <span aria-hidden="true">→</span>
         </AppButton>
+        <p v-if="isDualMode" class="mode-notice" role="status">
+          当前为可交互 Mock；尚未定稿的角色技能会在流程中明确提示。
+        </p>
         <p class="privacy-note">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6l-7-3Z" />

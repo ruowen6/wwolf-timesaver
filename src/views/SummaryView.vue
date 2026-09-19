@@ -2,9 +2,9 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import AppButton from '@/components/common/AppButton.vue'
-import type { RoleId } from '@/domain/game'
+import type { DemoEvent, RoleId } from '@/domain/game'
 import { seatNumbers } from '@/domain/game'
-import { demoBoard, roleById } from '@/mocks/demoBoard'
+import { roleById } from '@/mocks/demoBoard'
 import { useGameStore } from '@/stores/game'
 
 const router = useRouter()
@@ -12,6 +12,39 @@ const game = useGameStore()
 
 const result = computed(() => game.result!)
 const roleFor = (seat: number): RoleId => game.assignments[seat] ?? 'villager'
+const describeSeats = (seats: number[] = []) => {
+  if (!seats.length) return ''
+  const roles = seats.map((seat) => roleFor(seat))
+  const firstRole = roles[0]!
+  if (roles.every((role) => role === firstRole)) {
+    return `${seats.join('、')} 号${roleById[firstRole].name}`
+  }
+  return seats.map((seat) => `${seat} 号${roleById[roleFor(seat)].name}`).join('、')
+}
+const reviewDetail = (event: DemoEvent) => {
+  const actors = describeSeats(event.actorSeats)
+  const targets = describeSeats(event.targetSeats)
+  switch (event.kind) {
+    case 'identity-sync':
+      return `${targets}完成身份登记`
+    case 'wolf-target':
+      return `${actors}共同选择袭击 ${targets}`
+    case 'seer-check':
+      return `${actors}查验了 ${targets}，结果为${event.outcome}`
+    case 'witch-save':
+      return event.outcome === '使用'
+        ? `${actors}对 ${targets}使用了解药`
+        : `${actors}没有对 ${targets}使用解药`
+    case 'witch-poison':
+      return event.outcome === '使用' ? `${actors}对 ${targets}使用了毒药` : `${actors}没有使用毒药`
+    case 'night-resolve':
+      return event.outcome === '平安夜' ? '第一夜无人离场' : `${targets}在第一夜离场`
+    case 'exile':
+      return `${targets}被记录为最终放逐玩家`
+    default:
+      return event.detail
+  }
+}
 
 const replay = async () => {
   game.replaySameConfig()
@@ -58,7 +91,7 @@ const home = async () => {
         </div>
         <div class="final-seat-list">
           <article
-            v-for="seat in seatNumbers(demoBoard.playerCount)"
+            v-for="seat in seatNumbers(game.config.playerCount)"
             :key="seat"
             :class="{ dead: game.deadSeats.includes(seat) }"
           >
@@ -82,7 +115,7 @@ const home = async () => {
             <span>{{ index + 1 }}</span>
             <div>
               <strong>{{ event.label }}</strong>
-              <p>{{ event.detail }}</p>
+              <p>{{ reviewDetail(event) }}</p>
             </div>
           </li>
         </ol>

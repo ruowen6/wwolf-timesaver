@@ -9,7 +9,7 @@ import PromptPanel from '@/components/game/PromptPanel.vue'
 import SeatGrid from '@/components/game/SeatGrid.vue'
 import type { RoleId, SeatView } from '@/domain/game'
 import { seatNumbers } from '@/domain/game'
-import { demoBoard, roleById } from '@/mocks/demoBoard'
+import { roleById } from '@/mocks/demoBoard'
 import { useGameStore } from '@/stores/game'
 
 const game = useGameStore()
@@ -31,36 +31,51 @@ const registrationRoleId = computed<Exclude<RoleId, 'villager'> | null>(() => {
 const registrationRole = computed(() =>
   registrationRoleId.value ? roleById[registrationRoleId.value] : null,
 )
+const registrationRoleCount = computed(() =>
+  registrationRoleId.value ? game.config.roleCounts[registrationRoleId.value] : 0,
+)
 const isRegisteringIdentity = computed(
   () =>
     Boolean(registrationRole.value) &&
-    game.assignedSeatsByRole(registrationRoleId.value!).length !== registrationRole.value!.count,
+    game.assignedSeatsByRole(registrationRoleId.value!).length !== registrationRoleCount.value,
 )
 const identitySeats = computed<SeatView[]>(() =>
-  seatNumbers(demoBoard.playerCount).map((number) => {
+  seatNumbers(game.config.playerCount).map((number) => {
     const assignedRole = game.assignments[number]
     return {
       number,
       assignedRole,
+      assignedLabel: assignedRole ? roleById[assignedRole].name : undefined,
       unavailableReason: assignedRole ? `${roleById[assignedRole].name}已登记` : undefined,
     }
   }),
 )
 const seats = computed<SeatView[]>(() =>
-  seatNumbers(demoBoard.playerCount).map((number) => ({
+  seatNumbers(game.config.playerCount).map((number) => ({
     number,
+    assignedRole: game.assignments[number],
+    assignedLabel: game.assignments[number] ? roleById[game.assignments[number]!].name : undefined,
     dead: game.deadSeats.includes(number),
     unavailableReason: game.deadSeats.includes(number) ? '该玩家已离场' : undefined,
   })),
 )
 const promptText = computed(() => {
   if (!isRegisteringIdentity.value || !registrationRole.value) return step.value.prompt
-  if (registrationRoleId.value === 'wolf') return '狼人请确认同伴。先登记当前睁眼的 3 名普通狼人。'
+  if (registrationRoleId.value === 'wolf')
+    return `狼人请确认同伴。先登记当前睁眼的 ${registrationRoleCount.value} 名普通狼人。`
   return `先登记当前睁眼的${registrationRole.value.name}，随后原地继续行动。`
 })
 const instructionText = computed(() => {
   if (!isRegisteringIdentity.value || !registrationRole.value) return step.value.instruction
-  return `选择 ${registrationRole.value.count} 个未登记座位。确认后不会叫角色闭眼。`
+  return `选择 ${registrationRoleCount.value} 个未登记座位。确认后不会叫角色闭眼。`
+})
+const tableCenterLabel = computed(() => {
+  if (isRegisteringIdentity.value) return `登记${registrationRole.value?.name ?? ''}`
+  if (game.demoStep === 'wolves') return '狼人行动'
+  if (game.demoStep === 'seer') return '预言家查验'
+  if (game.demoStep === 'witch-poison') return '毒药目标'
+  if (game.demoStep === 'day-exile') return '白天放逐'
+  return '圆桌座位'
 })
 
 const dawnText = computed(() =>
@@ -116,8 +131,8 @@ const requireSeat = (message: string): number | null => {
 const continueStep = async () => {
   error.value = ''
   if (isRegisteringIdentity.value && registrationRoleId.value && registrationRole.value) {
-    if (selected.value.length !== registrationRole.value.count) {
-      error.value = `还需要选择 ${registrationRole.value.count - selected.value.length} 个${registrationRole.value.name}座位。`
+    if (selected.value.length !== registrationRoleCount.value) {
+      error.value = `还需要选择 ${registrationRoleCount.value - selected.value.length} 个${registrationRole.value.name}座位。`
       return
     }
     if (game.registerNightRole(registrationRoleId.value, selected.value)) {
@@ -197,7 +212,7 @@ const skip = () => {
 
 const canContinue = computed(() => {
   if (isRegisteringIdentity.value && registrationRole.value)
-    return selected.value.length === registrationRole.value.count
+    return selected.value.length === registrationRoleCount.value
   if (['wolves', 'seer', 'day-exile'].includes(game.demoStep)) return selected.value.length === 1
   if (['seer-result', 'witch-info'].includes(game.demoStep)) return viewedPrivateInfo.value
   if (game.demoStep === 'witch-antidote') return choice.value !== null
@@ -219,7 +234,11 @@ const continueLabel = computed(() => {
     <div class="game-topline">
       <span class="demo-badge">
         演示流程 ·
-        {{ game.identityConfirmed ? '身份已同步' : `身份 ${game.assignedSeats.length}/9` }}
+        {{
+          game.identityConfirmed
+            ? '身份已同步'
+            : `身份 ${game.assignedSeats.length}/${game.config.playerCount}`
+        }}
       </span>
       <SaveStatus />
     </div>
@@ -258,14 +277,14 @@ const continueLabel = computed(() => {
           {{ isRegisteringIdentity ? `登记${registrationRole?.name}身份` : '选择行动目标' }}
         </strong>
         <span v-if="isRegisteringIdentity">
-          已选 {{ selected.length }} / {{ registrationRole?.count }} 人
+          已选 {{ selected.length }} / {{ registrationRoleCount }} 人
         </span>
         <span v-else>{{ selected.length ? `已选 ${selected[0]} 号` : '需要选择 1 人' }}</span>
       </div>
       <SeatGrid
         v-model="selected"
         :seats="isRegisteringIdentity ? identitySeats : seats"
-        :max="isRegisteringIdentity ? registrationRole?.count : 1"
+        :max="isRegisteringIdentity ? registrationRoleCount : 1"
         :label="
           isRegisteringIdentity
             ? `登记${registrationRole?.name}身份`
@@ -273,6 +292,8 @@ const continueLabel = computed(() => {
               ? '选择最终放逐玩家'
               : '选择夜间目标'
         "
+        layout="round-table"
+        :center-label="tableCenterLabel"
         described-by="game-error"
       />
     </section>
@@ -351,6 +372,8 @@ const continueLabel = computed(() => {
         :seats="seats"
         :max="1"
         label="选择模拟毒药目标"
+        layout="round-table"
+        center-label="毒药目标"
         described-by="game-error"
       />
     </section>

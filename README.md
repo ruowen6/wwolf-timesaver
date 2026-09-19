@@ -2,7 +2,7 @@
 
 Pre-version of `@werewolf-manager`: a single-device moderator assistant that improves the flow of offline Werewolf games.
 
-Phase 1 is a Vue 3 interaction prototype for a fixed 9-player demo board. It uses in-memory Mock state only; it does not include a backend, persistent saves, or a formal rules engine.
+Phase 1 is a Vue 3 interaction prototype with a configurable 6–15-player board using the five currently supported roles. It uses in-memory Mock state only; it does not include a backend, persistent saves, or a formal rules engine.
 
 ## Commands
 

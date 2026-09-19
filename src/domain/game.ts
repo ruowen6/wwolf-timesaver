@@ -1,6 +1,7 @@
 export type RoleId = 'wolf' | 'seer' | 'witch' | 'hunter' | 'villager'
 export type CampId = 'wolf' | 'good'
 export type VictoryMode = 'edge' | 'city'
+export type GameMode = 'single' | 'dual'
 
 export interface RoleDefinition {
   id: RoleId
@@ -29,6 +30,8 @@ export interface LocalRules {
 
 export interface GameConfig {
   boardId: string
+  playerCount: number
+  roleCounts: Record<RoleId, number>
   rules: LocalRules
 }
 
@@ -62,6 +65,18 @@ export interface DemoEvent {
   label: string
   detail: string
   tone: 'night' | 'day' | 'result'
+  kind?:
+    | 'identity-sync'
+    | 'wolf-target'
+    | 'seer-check'
+    | 'witch-save'
+    | 'witch-poison'
+    | 'night-resolve'
+    | 'exile'
+    | 'system'
+  actorSeats?: number[]
+  targetSeats?: number[]
+  outcome?: string
 }
 
 export interface DemoResult {
@@ -74,6 +89,7 @@ export interface DemoResult {
 export interface SeatView {
   number: number
   assignedRole?: RoleId
+  assignedLabel?: string
   dead?: boolean
   unavailableReason?: string
 }

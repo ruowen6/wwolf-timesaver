@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
+import GameModeSelector from '@/components/home/GameModeSelector.vue'
+import { useDualGameStore } from '@/stores/dualGame'
 import { useGameStore } from '@/stores/game'
 
 const route = useRoute()
 const game = useGameStore()
-const isNight = computed(() => route.name === 'game' && game.isNight)
+const dualGame = useDualGameStore()
+const isNight = computed(
+  () => (route.name === 'game' && game.isNight) || (route.name === 'dual-game' && dualGame.isNight),
+)
+const isHome = computed(() => route.name === 'home')
 </script>
 
 <template>
@@ -18,7 +24,8 @@ const isNight = computed(() => route.name === 'game' && game.isNight)
         </svg>
         <span>夜灯</span>
       </RouterLink>
-      <span v-if="route.meta.kicker" class="header-kicker">{{ route.meta.kicker }}</span>
+      <GameModeSelector v-if="isHome" />
+      <span v-else-if="route.meta.kicker" class="header-kicker">{{ route.meta.kicker }}</span>
     </header>
 
     <main id="main-content" class="page-frame">

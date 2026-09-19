@@ -11,6 +11,10 @@ const routes: RouteRecordRaw[] = [
   { path: '/identity', component: Destination },
   { path: '/game', component: Destination },
   { path: '/summary', component: Destination },
+  { path: '/dual/setup', component: Destination },
+  { path: '/dual/identity', component: Destination },
+  { path: '/dual/game', component: Destination },
+  { path: '/dual/summary', component: Destination },
 ]
 
 export interface ViewHarness {

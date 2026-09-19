@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { useDualGameStore } from '@/stores/dualGame'
 import { useGameStore } from '@/stores/game'
 
 const router = createRouter({
@@ -30,6 +31,29 @@ const router = createRouter({
       meta: { kicker: '演示摘要' },
     },
     {
+      path: '/dual/setup',
+      name: 'dual-setup',
+      component: () => import('@/views/DualSetupView.vue'),
+      meta: { kicker: '双身份配置' },
+    },
+    {
+      path: '/dual/identity',
+      name: 'dual-identity',
+      redirect: '/dual/game',
+    },
+    {
+      path: '/dual/game',
+      name: 'dual-game',
+      component: () => import('@/views/DualGameView.vue'),
+      meta: { kicker: '双身份主持' },
+    },
+    {
+      path: '/dual/summary',
+      name: 'dual-summary',
+      component: () => import('@/views/DualSummaryView.vue'),
+      meta: { kicker: '双身份复盘' },
+    },
+    {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
       component: () => import('@/views/NotFoundView.vue'),
@@ -39,6 +63,16 @@ const router = createRouter({
 
 router.beforeEach((to) => {
   const game = useGameStore()
+  const dualGame = useDualGameStore()
+  if (String(to.name).startsWith('dual-') && (game.mode !== 'dual' || !game.created)) {
+    return { name: 'home' }
+  }
+  if (to.name === 'dual-game' && !dualGame.configConfirmed) {
+    return { name: 'dual-setup' }
+  }
+  if (to.name === 'dual-summary' && !dualGame.result) {
+    return dualGame.configConfirmed ? { name: 'dual-game' } : { name: 'dual-setup' }
+  }
   if (to.name === 'setup' && !game.created) return { name: 'home' }
   if (to.name === 'game' && !game.configConfirmed) {
     return game.created ? { name: 'setup' } : { name: 'home' }

@@ -19,6 +19,8 @@ describe('首夜同步登记身份', () => {
 
     expect(wrapper.text()).toContain('先登记当前睁眼的 3 名普通狼人')
     expect(wrapper.text()).toContain('已选 0 / 3 人')
+    expect(wrapper.get('[data-testid="seat-grid"]').classes()).toContain('seat-grid--round')
+    expect(wrapper.get('[data-seat="1"]').attributes('style')).toContain('--seat-angle: 0deg')
     expect(wrapper.get('[data-testid="continue-game"]').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
@@ -36,6 +38,8 @@ describe('首夜同步登记身份', () => {
     expect(game.assignedSeatsByRole('wolf')).toEqual([1, 2, 3])
     expect(wrapper.text()).toContain('身份已同步，请继续当前角色的行动')
     expect(wrapper.text()).toContain('选择行动目标')
+    expect(wrapper.get('[data-seat="1"]').text()).toContain('普通狼人')
+    expect(wrapper.get('[data-seat="1"]').attributes('aria-label')).toContain('身份为普通狼人')
 
     await wrapper.get('[data-seat="7"]').trigger('click')
     await wrapper.get('[data-testid="continue-game"]').trigger('click')
@@ -91,6 +95,34 @@ describe('首夜同步登记身份', () => {
 
     await wrapper.get('[data-testid="continue-game"]').trigger('click')
     expect(game.demoStep).toBe('night-resolve')
+    wrapper.unmount()
+  })
+
+  it('自定义人数使用对应座位数，并跳过未加入板子的角色环节', async () => {
+    const { wrapper } = await mountView(GameView, '/game')
+    const game = useGameStore()
+    game.createGame()
+    game.updateSetup(6, { wolf: 2, seer: 1, witch: 0, hunter: 0, villager: 3 }, game.config.rules)
+    game.confirmConfig()
+    game.confirmNightIntro()
+    await nextTick()
+
+    expect(wrapper.findAll('[data-seat]')).toHaveLength(6)
+    for (const seat of [1, 2]) await wrapper.get(`[data-seat="${seat}"]`).trigger('click')
+    await wrapper.get('[data-testid="continue-game"]').trigger('click')
+    await wrapper.get('[data-seat="6"]').trigger('click')
+    await wrapper.get('[data-testid="continue-game"]').trigger('click')
+    expect(game.demoStep).toBe('seer')
+
+    await wrapper.get('[data-seat="3"]').trigger('click')
+    await wrapper.get('[data-testid="continue-game"]').trigger('click')
+    await wrapper.get('[data-seat="1"]').trigger('click')
+    await wrapper.get('[data-testid="continue-game"]').trigger('click')
+    game.confirmSeerResultSeen()
+
+    expect(game.demoStep).toBe('night-resolve')
+    expect(game.identityConfirmed).toBe(true)
+    expect(game.assignedSeatsByRole('villager')).toEqual([4, 5, 6])
     wrapper.unmount()
   })
 })
