@@ -25,7 +25,7 @@ describe('创建游戏与配置', () => {
       useGameStore().setGameMode('dual')
     })
     expect(wrapper.get('[data-testid="create-game"]').attributes('disabled')).toBeUndefined()
-    expect(wrapper.text()).toContain('开始双身份 Mock')
+    expect(wrapper.text()).toContain('开始双身份游戏')
     await wrapper.get('[data-testid="create-game"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/dual/setup')

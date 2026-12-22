@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { DualRoleDefinition } from '@/domain/dualGame'
 import { roleArtworkById } from '@/mocks/roleArtwork'
+import type { LocalizedDualCardDefinition } from '@/presentation/dualCards'
 
 const props = defineProps<{
-  role: DualRoleDefinition
+  role: LocalizedDualCardDefinition
   count: number
   max: number
 }>()

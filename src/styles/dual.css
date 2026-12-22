@@ -213,6 +213,12 @@
   text-decoration: line-through;
 }
 
+.dual-god-seat-button--pending {
+  color: #8a4b18;
+  background: linear-gradient(145deg, #fff8e5 0%, #f1c984 100%);
+  box-shadow: inset 0 0 0 3px rgba(185, 103, 32, 0.28);
+}
+
 .dual-god-seat-button:disabled {
   opacity: 1;
   cursor: not-allowed;
@@ -242,6 +248,44 @@
   color: #fff;
   background: var(--color-brand);
   font-weight: 950;
+}
+
+.dual-sheriff-badge {
+  position: absolute;
+  z-index: 4;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  width: 19px;
+  height: 19px;
+  place-items: center;
+  border: 2px solid #fff7cf;
+  border-radius: 50%;
+  color: #714908;
+  background: linear-gradient(145deg, #ffe884, #e9ae24);
+  box-shadow: 0 2px 5px rgba(77, 48, 3, 0.34);
+  font-size: 0.66rem;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.dual-god-seat-button .dual-sheriff-badge {
+  top: -7px;
+  right: -5px;
+  width: 26px;
+  height: 26px;
+  border-width: 3px;
+  font-size: 0.8rem;
+}
+
+.dual-round-half--sheriff .dual-half-check {
+  right: auto;
+  left: 2px;
+}
+
+.dual-god-seat-button--sheriff .dual-seat-check {
+  right: auto;
+  left: -5px;
 }
 
 .dual-seat-check {
@@ -297,6 +341,12 @@
   color: #9b6c70;
   background: #f4e2e2;
   text-decoration: line-through;
+}
+
+.dual-round-half--pending {
+  color: #8a4b18;
+  background: #fff0cf;
+  box-shadow: inset 0 0 0 3px rgba(185, 103, 32, 0.28);
 }
 
 .dual-round-half:disabled {
@@ -422,6 +472,13 @@
   background: #a8d8f7;
 }
 
+.game-page--night .dual-sheriff-badge {
+  border-color: #243956;
+  color: #493000;
+  background: linear-gradient(145deg, #fff09b, #e2a51d);
+  box-shadow: 0 0 12px rgba(255, 207, 73, 0.46);
+}
+
 .game-page--night .dual-round-half--active {
   color: #c3f3d5;
   background: #205044;
@@ -453,33 +510,116 @@
   background: #402f43;
 }
 
-.dual-admin-panel {
-  margin-top: var(--space-6);
+.game-page--night .dual-round-half--pending {
+  color: #ffd59a;
+  background: #593f34;
+}
+
+.god-toolbox {
+  position: relative;
+  z-index: 40;
+}
+
+.god-toolbox > summary {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  color: var(--color-ink);
+  background: var(--color-surface);
+  cursor: pointer;
+  list-style: none;
+}
+
+.god-toolbox > summary::-webkit-details-marker {
+  display: none;
+}
+
+.god-toolbox[open] > summary {
+  border-color: var(--color-brand);
+  box-shadow: 0 0 0 3px var(--color-brand-soft);
+}
+
+.god-toolbox-menu {
+  position: absolute;
+  top: calc(100% + 0.6rem);
+  right: 0;
+  width: min(410px, calc(100vw - 2rem));
   overflow: hidden;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: 0 18px 46px rgba(24, 28, 38, 0.2);
 }
 
-.dual-admin-panel summary {
+.god-toolbox-menu > section {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.god-toolbox-heading {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.god-toolbox-heading small,
+.god-admin-tool summary small,
+.god-admin-notice {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.god-timer-presets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.god-custom-timer {
+  display: grid;
+  grid-template-columns: 74px 74px minmax(0, 1fr);
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.god-custom-timer label {
+  display: grid;
+  gap: 0.25rem;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: 900;
+}
+
+.god-custom-timer input {
+  width: 100%;
+  min-height: 42px;
+  border: 2px solid var(--color-line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.god-admin-tool {
+  border-top: 1px solid var(--color-line);
+}
+
+.god-admin-tool > summary {
   display: flex;
-  min-height: 54px;
+  min-height: 50px;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   color: var(--color-danger);
-  background: var(--color-surface);
   cursor: pointer;
-}
-
-.dual-admin-panel summary span {
-  color: var(--color-muted);
-  font-size: var(--text-xs);
 }
 
 .dual-admin-fields {
   display: grid;
-  grid-template-columns: repeat(4, 1fr) auto;
+  grid-template-columns: repeat(2, 1fr);
   align-items: end;
   gap: var(--space-3);
   padding: var(--space-4);
@@ -504,11 +644,147 @@
   background: #fff;
 }
 
-.theme-night .dual-admin-panel,
-.theme-night .dual-admin-panel summary,
+.dual-admin-fields .app-button,
+.dual-admin-fields .god-admin-notice {
+  grid-column: 1 / -1;
+}
+
+.theme-night .god-toolbox > summary,
+.theme-night .god-toolbox-menu,
+.theme-night .god-admin-tool,
 .theme-night .dual-admin-fields {
   border-color: var(--color-night-line);
   background: var(--color-night-surface);
+}
+
+.theme-night .god-toolbox > summary {
+  color: var(--color-night-ink);
+}
+
+.god-timer-overlay {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: #f7f3df;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(76, 97, 156, 0.46), transparent 36%),
+    linear-gradient(145deg, #11182b, #1b2442 58%, #101624);
+}
+
+.god-timer-overlay--flash {
+  animation: god-timer-flash 420ms ease-out;
+}
+
+.god-timer-overlay--finished {
+  background:
+    radial-gradient(circle at 50% 45%, rgba(187, 74, 64, 0.42), transparent 38%),
+    linear-gradient(145deg, #26151a, #3a1f28 58%, #1b1116);
+}
+
+.god-timer-orbit {
+  position: absolute;
+  width: min(66vw, 620px);
+  aspect-ratio: 1;
+  border: 2px solid rgba(255, 230, 146, 0.22);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 28px rgba(255, 255, 255, 0.025),
+    0 0 110px rgba(115, 142, 224, 0.2);
+}
+
+.god-timer-orbit::before,
+.god-timer-orbit::after {
+  position: absolute;
+  width: 18px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #f5c852;
+  box-shadow: 0 0 22px rgba(245, 200, 82, 0.8);
+  content: '';
+}
+
+.god-timer-orbit::before {
+  top: 9%;
+  right: 15%;
+}
+
+.god-timer-orbit::after {
+  bottom: 9%;
+  left: 15%;
+}
+
+.god-timer-content {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  text-align: center;
+}
+
+.god-timer-content > span {
+  color: #b8c8ed;
+  font-size: clamp(1rem, 2vw, 1.4rem);
+  font-weight: 900;
+  letter-spacing: 0.24em;
+}
+
+.god-timer-content > strong {
+  font-size: clamp(5rem, 19vw, 12rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 0.95;
+  letter-spacing: -0.06em;
+  text-shadow: 0 8px 36px rgba(0, 0, 0, 0.35);
+}
+
+.god-timer-content > small {
+  min-height: 1.4em;
+  color: #f5c852;
+  font-size: clamp(0.95rem, 2vw, 1.2rem);
+  font-weight: 900;
+}
+
+.god-timer-actions {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+@keyframes god-timer-flash {
+  0%, 100% { box-shadow: inset 0 0 0 0 rgba(255, 244, 180, 0); }
+  22% { box-shadow: inset 0 0 0 100vmax rgba(255, 244, 180, 0.68); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .god-timer-overlay--flash {
+    animation-duration: 1ms;
+  }
+}
+
+@media (max-width: 640px) {
+  .game-topline {
+    align-items: flex-start;
+  }
+
+  .game-topline-tools {
+    flex-direction: column-reverse;
+    align-items: flex-end;
+  }
+
+  .god-toolbox > summary strong {
+    display: none;
+  }
+
+  .god-custom-timer {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .god-custom-timer .app-button {
+    grid-column: 1 / -1;
+  }
 }
 
 .dual-final-seat-list article {

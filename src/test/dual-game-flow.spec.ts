@@ -1,6 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { describe, expect, it } from 'vitest'
+import { firstDualBoardPreset } from '@/domain/dualBoardPresets'
 import { defaultDualConfig } from '@/mocks/dualBoard'
 import { useDualGameStore } from '@/stores/dualGame'
 import { mountView } from '@/test/viewHarness'
@@ -11,15 +12,18 @@ import DualSummaryView from '@/views/DualSummaryView.vue'
 const configureDefault = (game: ReturnType<typeof useDualGameStore>) => {
   game.configure({
     ...defaultDualConfig,
-    roleCounts: { ...defaultDualConfig.roleCounts },
-    rules: {
-      ...defaultDualConfig.rules,
-      rolePriority: [...defaultDualConfig.rules.rolePriority],
+    cardCounts: { ...defaultDualConfig.cardCounts },
+    variants: {
+      ...defaultDualConfig.variants,
+      rolePriority: [...defaultDualConfig.variants.rolePriority],
     },
   })
 }
 
-const completeFirstNightRegistration = (game: ReturnType<typeof useDualGameStore>) => {
+const completeFirstNightRegistration = (
+  game: ReturnType<typeof useDualGameStore>,
+  poisonTarget: number | null = null,
+) => {
   game.beginNight()
   game.confirmGoldBabies([6, 7])
   game.registerRole('wolf', ['2:upper', '3:lower'])
@@ -30,7 +34,7 @@ const completeFirstNightRegistration = (game: ReturnType<typeof useDualGameStore
   game.registerRole('witch', ['4:upper'])
   game.confirmWitchInfo()
   game.confirmWitchSave(false)
-  game.confirmWitchPoison(null)
+  game.confirmWitchPoison(poisonTarget)
   game.registerRole('hunter', ['5:upper'])
   game.confirmHunterCheck()
   game.registerRole('elder', ['6:lower'])
@@ -38,13 +42,20 @@ const completeFirstNightRegistration = (game: ReturnType<typeof useDualGameStore
 }
 
 describe('双身份游戏 Mock', () => {
-  it('配置页沿用单身份结构并直接进入第一夜', async () => {
+  it('配置页展示正式固定 13 张牌池，并提供明确的开始游戏按钮', async () => {
     const { wrapper, router } = await mountView(DualSetupView, '/dual/setup')
 
     expect(wrapper.find('.board-feature').exists()).toBe(true)
     expect(wrapper.find('.role-library').exists()).toBe(true)
     expect(wrapper.text()).toContain('角色第一次睁眼时同步登记上下牌')
     expect(wrapper.get('[data-dual-role-card="wolf"] img').attributes('src')).toBeTruthy()
+    expect(wrapper.find('[data-dual-role-card="hidden_wolf"]').exists()).toBe(true)
+    expect(wrapper.find('[data-dual-role-card="crow"]').exists()).toBe(true)
+    expect(wrapper.find('[data-dual-role-card="old_rogue"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="confirm-dual-setup"]').text()).toContain('开始游戏')
+    expect(wrapper.get('[data-testid="confirm-dual-setup"]').attributes('disabled')).toBeDefined()
+
+    await wrapper.get('[aria-label="炸弹死亡是否允许开枪"] button:last-child').trigger('click')
 
     await wrapper.get('[data-testid="confirm-dual-setup"]').trigger('click')
     await nextTick()
@@ -52,6 +63,7 @@ describe('双身份游戏 Mock', () => {
     await flushPromises()
 
     expect(useDualGameStore().configConfirmed).toBe(true)
+    expect(useDualGameStore().config.cardCounts).toEqual(firstDualBoardPreset.cardCounts)
     expect(router.currentRoute.value.path).toBe('/dual/game')
     wrapper.unmount()
   })
@@ -87,7 +99,7 @@ describe('双身份游戏 Mock', () => {
     expect(game.step).toBe('wolves')
     expect(game.assignments[2]?.upper).toBe('wolf')
     expect(game.assignments[3]?.lower).toBe('wolf')
-    expect(wrapper.text()).toContain('狼人身份已同步，请继续当前角色环节')
+    expect(wrapper.text()).toContain('普狼身份已同步，请继续当前角色环节')
     expect(wrapper.get('[data-identity-key="2:upper"]').classes()).toContain(
       'dual-round-half--active',
     )
@@ -102,12 +114,93 @@ describe('双身份游戏 Mock', () => {
     wrapper.unmount()
   })
 
-  it('状态模型完成首夜登记、结算和生效牌切换', async () => {
+  it('白天放逐可以切换为平票记录，并选择多名同票玩家进入 PK', async () => {
+    const { wrapper } = await mountView(DualGameView, '/dual/game', () => {
+      const game = useDualGameStore()
+      configureDefault(game)
+      game.loadDemoAssignments()
+      game.$patch({ identityConfirmed: true, step: 'day-vote' })
+    })
+    const game = useDualGameStore()
+
+    await wrapper.get('[data-testid="dual-record-tie"]').trigger('click')
+    expect(wrapper.text()).toContain('选择所有同票玩家')
+    await wrapper.get('[data-identity-key="2:upper"]').trigger('click')
+    await wrapper.get('[data-identity-key="4:upper"]').trigger('click')
+    await wrapper.get('[data-testid="dual-continue"]').trigger('click')
+
+    expect(game.dayVoteTieCount).toBe(1)
+    expect(game.dayVoteTieCandidateSeats).toEqual([2, 4])
+    expect(wrapper.text()).toContain('平票玩家 PK 重投')
+    wrapper.unmount()
+  })
+
+  it('正式固定牌池可按 14 段夜序完成全部首夜身份登记', async () => {
+    const { wrapper } = await mountView(DualGameView, '/dual/game', () => {
+      const game = useDualGameStore()
+      game.configure({
+        ...defaultDualConfig,
+        boardPresetId: firstDualBoardPreset.id,
+        cardCounts: { ...firstDualBoardPreset.cardCounts },
+        variants: {
+          ...defaultDualConfig.variants,
+          rolePriority: [...defaultDualConfig.variants.rolePriority],
+        },
+      })
+    })
+    const game = useDualGameStore()
+
+    game.beginNight()
+    game.confirmGoldBabies([6])
+    expect(game.step).toBe('elder')
+
+    game.registerRole('elder', ['2:upper'])
+    game.confirmElderAction()
+    expect(game.step).toBe('wolves')
+
+    game.registerRole('wolf', ['2:lower'])
+    game.registerRole('wolf_king', ['1:god'])
+    game.confirmWolfTarget(7)
+    expect(game.step).toBe('hidden-wolf-action')
+
+    game.registerRole('hidden_wolf', ['3:upper'])
+    game.confirmFixedNightStep('hidden-wolf-action')
+    game.registerRole('witch', ['4:upper'])
+    game.confirmWitchInfo()
+    game.confirmWitchSave(false)
+    game.confirmWitchPoison(null)
+    game.registerRole('hunter', ['5:upper'])
+    game.confirmHunterCheck()
+    game.confirmFixedNightStep('wolf-king-status')
+    game.registerRole('crow', ['3:lower'])
+    game.confirmFixedNightStep('crow')
+    game.registerRole('gravedigger', ['4:lower'])
+    game.confirmFixedNightStep('gravedigger')
+    game.registerRole('sequence_prince', ['6:upper'])
+    game.confirmFixedNightStep('sequence_prince')
+    game.registerRole('bomb', ['7:upper'])
+    game.confirmFixedNightStep('bomb')
+    game.registerRole('idiot', ['6:lower'])
+    game.confirmFixedNightStep('idiot')
+    game.registerRole('old_rogue', ['5:lower'])
+    game.confirmFixedNightStep('old_rogue')
+    expect(game.step).toBe('seer')
+
+    game.registerRole('seer', ['7:lower'])
+    expect(game.identityConfirmed).toBe(true)
+    expect(game.identityErrors).toEqual([])
+    game.confirmSeerTarget(2)
+    game.acknowledgeSeerResult()
+    expect(game.step).toBe('night-resolve')
+    wrapper.unmount()
+  })
+
+  it('夜间效果先进入 pending-death，窗口关闭后才启用下牌', async () => {
     const { wrapper } = await mountView(DualGameView, '/dual/game', () =>
       configureDefault(useDualGameStore()),
     )
     const game = useDualGameStore()
-    completeFirstNightRegistration(game)
+    completeFirstNightRegistration(game, 6)
 
     expect(game.identityConfirmed).toBe(true)
     expect(game.moderatorRole).toBe('villager')
@@ -116,9 +209,98 @@ describe('双身份游戏 Mock', () => {
     expect(game.seerResult).toEqual({ camp: 'wolf', roleId: 'wolf' })
 
     game.resolveNight()
+    expect(game.step).toBe('sheriff-election')
+    expect(game.isNight).toBe(true)
+    expect(game.settlementWindow?.status).toBe('collecting')
+    expect(game.settlementWindow?.pendingDeaths).toEqual([])
+    expect(game.identityLifecycle(7, 'upper')).toBe('active')
+    expect(game.activeIdentityBySeat(7)).toEqual({ slot: 'upper', roleId: 'villager' })
+    expect(game.confirmSheriff(1)).toBe(false)
+
+    expect(game.confirmSheriff(7)).toBe(true)
+    expect(game.settlementWindow?.status).toBe('awaiting-close')
+    expect(game.identityLifecycle(7, 'upper')).toBe('pending-death')
+    expect(game.identityLifecycle(7, 'lower')).toBe('dormant')
+    expect(game.identityLifecycle(6, 'upper')).toBe('pending-death')
+    expect(game.deadIdentityKeys).not.toContain('7:upper')
+    expect(game.activeIdentityBySeat(7)).toBeNull()
+    expect(game.settlementWindow?.effects[0]?.targetIdentityKeys).toEqual(['7:upper'])
+
+    game.closeSettlementWindow()
+    expect(game.step).toBe('sheriff-transfer')
+    expect(game.deadIdentityKeys).not.toContain('7:upper')
+    expect(game.identityLifecycle(7, 'upper')).toBe('pending-death')
+    expect(game.identityLifecycle(7, 'lower')).toBe('dormant')
+    expect(game.deadIdentityKeys).toContain('6:upper')
+    expect(game.activeIdentityBySeat(6)).toEqual({ slot: 'lower', roleId: 'elder' })
+    expect(game.confirmSheriffTransfer(7)).toBe(false)
+    expect(game.confirmSheriffTransfer(6)).toBe(true)
     expect(game.deadIdentityKeys).toContain('7:upper')
     expect(game.activeIdentityBySeat(7)).toEqual({ slot: 'lower', roleId: 'villager' })
+    expect(game.sheriffSeat).toBe(6)
+    expect(game.sheriffIdentityKey).toBe('6:lower')
+    expect(game.step).toBe('dawn')
     expect(() => JSON.stringify(game.$state)).not.toThrow()
+    wrapper.unmount()
+  })
+
+  it('狼刀与毒药锁定同一身份，只死亡一次并保留两个死因和药剂消耗', async () => {
+    const { wrapper } = await mountView(DualGameView, '/dual/game', () =>
+      configureDefault(useDualGameStore()),
+    )
+    const game = useDualGameStore()
+    completeFirstNightRegistration(game, 7)
+
+    expect(game.selections.wolfTargetIdentityKey).toBe('7:upper')
+    expect(game.selections.witchPoisonTargetIdentityKey).toBe('7:upper')
+    expect(game.settlementWindow?.effects.map((effect) => effect.targetIdentityKeys)).toEqual([
+      ['7:upper'],
+      ['7:upper'],
+    ])
+
+    game.resolveNight()
+    game.confirmSheriff(2)
+
+    expect(game.settlementWindow?.pendingDeaths).toEqual([
+      expect.objectContaining({
+        identityKey: '7:upper',
+        causes: ['wolf-attack', 'poison'],
+        sourceEffectIds: [
+          expect.stringContaining(':wolf-attack'),
+          expect.stringContaining(':poison'),
+        ],
+      }),
+    ])
+    expect(game.settlementWindow?.deathGroups).toHaveLength(1)
+    expect(game.identityLifecycle(7, 'lower')).toBe('dormant')
+    expect(
+      game.settlementWindow?.effects.find((effect) => effect.type === 'poison')
+        ?.resourceConsumptions,
+    ).toEqual([{ identityKey: '4:upper', resource: 'poison', amount: 1 }])
+
+    game.closeSettlementWindow()
+    expect(game.deadIdentityKeys.filter((key) => key === '7:upper')).toHaveLength(1)
+    expect(game.deadIdentityKeys).not.toContain('7:lower')
+    expect(game.activeIdentityBySeat(7)?.slot).toBe('lower')
+    wrapper.unmount()
+  })
+
+  it('撤销会恢复结算窗口、效果队列和 pending-death 状态', async () => {
+    const { wrapper } = await mountView(DualGameView, '/dual/game', () =>
+      configureDefault(useDualGameStore()),
+    )
+    const game = useDualGameStore()
+    completeFirstNightRegistration(game)
+
+    game.resolveNight()
+    game.confirmSheriff(2)
+    expect(game.settlementWindow?.pendingDeaths).toHaveLength(1)
+
+    expect(game.undo()).toBe(true)
+    expect(game.step).toBe('sheriff-election')
+    expect(game.settlementWindow?.status).toBe('collecting')
+    expect(game.settlementWindow?.pendingDeaths).toEqual([])
+    expect(game.settlementWindow?.effects[0]?.status).toBe('queued')
     wrapper.unmount()
   })
 
@@ -143,6 +325,107 @@ describe('双身份游戏 Mock', () => {
     wrapper.unmount()
   })
 
+  it('生效狼人可以主动空刀，并保留具体行动身份且不创建伤害效果', async () => {
+    const { wrapper } = await mountView(DualGameView, '/dual/game', () =>
+      configureDefault(useDualGameStore()),
+    )
+    const game = useDualGameStore()
+
+    game.beginNight()
+    game.confirmGoldBabies([6, 7])
+    game.registerRole('wolf', ['2:upper', '3:lower'])
+
+    expect(game.confirmWolfTarget(null)).toBe(true)
+    expect(game.selections.wolfTargetIdentityKey).toBeNull()
+    expect(game.settlementWindow?.effects).toEqual([])
+    expect(game.events.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'wolf-passed',
+        payload: expect.objectContaining({ actorIdentityIds: ['2:upper'] }),
+      }),
+    )
+    wrapper.unmount()
+  })
+
+  it('默认禁止同夜双药，解药只阻止已锁定的狼刀身份', async () => {
+    const { wrapper } = await mountView(DualGameView, '/dual/game', () =>
+      configureDefault(useDualGameStore()),
+    )
+    const game = useDualGameStore()
+
+    game.beginNight()
+    game.confirmGoldBabies([6, 7])
+    game.registerRole('wolf', ['2:upper', '3:lower'])
+    game.confirmWolfTarget(7)
+    game.registerRole('seer', ['3:upper'])
+    game.confirmSeerTarget(2)
+    game.acknowledgeSeerResult()
+    game.registerRole('witch', ['4:upper'])
+    game.confirmWitchInfo()
+
+    expect(game.config.variants.witchCanUseBothPotions).toBe(false)
+    expect(game.confirmWitchSave(true)).toBe(true)
+    expect(game.confirmWitchPoison(6)).toBe(false)
+    expect(game.poisonAvailable).toBe(true)
+    expect(game.identityResource('4:upper', 'antidote')).toBe(0)
+    expect(game.identityResource('4:upper', 'poison')).toBe(1)
+
+    game.resolveNight()
+    game.confirmSheriff(2)
+    expect(game.settlementWindow?.pendingDeaths).toEqual([])
+    expect(game.settlementWindow?.effects.map((effect) => effect.status)).toEqual([
+      'prevented',
+      'resolved',
+    ])
+    wrapper.unmount()
+  })
+
+  it('相同角色的上下牌分别持有资源，下牌在启用前不能借用', async () => {
+    const { wrapper } = await mountView(DualGameView, '/dual/game', () =>
+      configureDefault(useDualGameStore()),
+    )
+    const game = useDualGameStore()
+
+    game.adminUpdateIdentity(4, 'upper', 'witch', true)
+    game.adminUpdateIdentity(4, 'lower', 'witch', true)
+    expect(game.identityResource('4:upper', 'poison')).toBe(1)
+    expect(game.identityResource('4:lower', 'poison')).toBe(1)
+
+    expect(game.consumeIdentityResource('4:upper', 'poison')).toBe(true)
+    expect(game.identityResource('4:upper', 'poison')).toBe(0)
+    expect(game.identityResource('4:lower', 'poison')).toBe(1)
+    expect(game.poisonAvailable).toBe(false)
+
+    game.adminUpdateIdentity(4, 'upper', 'witch', false)
+    expect(game.activeIdentityBySeat(4)).toEqual({ slot: 'lower', roleId: 'witch' })
+    expect(game.poisonAvailable).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('隐狼始终被查验为好人，并在其它狼身份全部死亡后获得带刀状态', async () => {
+    const { wrapper } = await mountView(DualGameView, '/dual/game', () =>
+      configureDefault(useDualGameStore()),
+    )
+    const game = useDualGameStore()
+
+    game.adminUpdateIdentity(2, 'upper', 'hidden_wolf', true)
+    game.adminUpdateIdentity(3, 'lower', 'wolf', true)
+    expect(game.hasActiveWolf).toBe(false)
+    expect(game.confirmSeerTarget(2)).toBe(true)
+    expect(game.seerResult).toEqual({ camp: 'good', roleId: null })
+    expect(game.events.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'seer-inspected',
+        payload: expect.objectContaining({ resultCamp: 'good' }),
+      }),
+    )
+
+    game.adminUpdateIdentity(3, 'lower', 'wolf', false)
+    expect(game.hasActiveWolf).toBe(true)
+    expect(game.activeWolfSeats).toEqual([2])
+    wrapper.unmount()
+  })
+
   it('复盘依据最终登记结果同步显示行动者与目标身份', async () => {
     const { wrapper } = await mountView(DualSummaryView, '/dual/summary', () => {
       const game = useDualGameStore()
@@ -151,8 +434,8 @@ describe('双身份游戏 Mock', () => {
       game.finishMock()
     })
 
-    expect(wrapper.text()).toContain('2号上牌狼人选择击杀7号上牌平民')
-    expect(wrapper.text()).toContain('3号上牌预言家查验了2号上牌狼人，结果为狼人')
+    expect(wrapper.text()).toContain('2号上牌普狼选择击杀7号上牌平民')
+    expect(wrapper.text()).toContain('3号上牌预言家查验了2号上牌普狼，结果为狼人')
     expect(wrapper.text()).toContain('1上帝牌平民')
     expect(wrapper.text()).toContain('上牌平民')
     wrapper.unmount()
@@ -186,9 +469,18 @@ describe('双身份游戏 Mock', () => {
     game.$patch({ step: 'day-vote' })
     game.confirmExile(2)
     expect(game.result).toBeNull()
+    expect(game.identityLifecycle(2, 'upper')).toBe('pending-death')
+    game.closeSettlementWindow()
 
     game.$patch({ step: 'day-vote' })
     game.confirmExile(1)
+    expect(game.currentVictoryCandidate?.winner).toBe('good')
+    expect(game.result).toBeNull()
+    expect(game.deadIdentityKeys).not.toContain('1:god')
+    await nextTick()
+    expect(wrapper.text()).toContain('候选胜负')
+
+    await wrapper.get('[data-testid="dual-judge-game-over"]').trigger('click')
     expect(game.deadIdentityKeys).toContain('1:god')
     expect(game.result?.winner).toBe('good')
     wrapper.unmount()

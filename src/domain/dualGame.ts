@@ -1,20 +1,83 @@
-export type DualRoleId =
-  'villager' | 'wolf' | 'wolf_beauty' | 'wolf_king' | 'seer' | 'witch' | 'hunter' | 'elder'
+import type { DualGameEvent } from '@/domain/dualEvents'
+
+export const dualCardIds = [
+  'villager',
+  'wolf',
+  'wolf_beauty',
+  'wolf_king',
+  'hidden_wolf',
+  'seer',
+  'witch',
+  'hunter',
+  'elder',
+  'crow',
+  'gravedigger',
+  'sequence_prince',
+  'bomb',
+  'idiot',
+  'old_rogue',
+] as const
+
+export type DualCardId = (typeof dualCardIds)[number]
+// Compatibility name while the moderator UI still uses “role” terminology.
+export type DualRoleId = DualCardId
 export type DualPlayerIdentitySlot = 'upper' | 'lower'
 export type DualIdentitySlot = DualPlayerIdentitySlot | 'god'
 export type DualCamp = 'good' | 'wolf'
 export type DualRoleCategory = 'civilian' | 'divine' | 'wolf'
+export type DualAbilityId =
+  | 'wolf-team-action'
+  | 'hidden-wolf-action'
+  | 'hidden-wolf-learn-role'
+  | 'wolf-beauty-charm'
+  | 'wolf-beauty-death'
+  | 'seer-inspection'
+  | 'witch-potions'
+  | 'death-shot'
+  | 'elder-silence'
+  | 'crow-vote-mark'
+  | 'gravedigger-inspection'
+  | 'sequence-prince-passive'
+  | 'bomb-death'
+  | 'idiot-passive'
+  | 'old-rogue-passive'
+export type DualCardLifecycle = 'unknown' | 'dormant' | 'active' | 'pending-death' | 'dead'
+export type DualPrintedCardId = DualRoleId | 'copy'
+export type DualCardResourceId = 'antidote' | 'poison' | 'shot'
 
-export interface DualRoleDefinition {
-  id: DualRoleId
-  name: string
-  symbol: string
-  camp: DualCamp
-  category: DualRoleCategory
-  description: string
+export interface DualCardResourceSpec {
+  id: DualCardResourceId
+  initial: number
 }
 
-export interface DualRules {
+export interface DualCardDefinition {
+  id: DualCardId
+  camp: DualCamp
+  defaultCategory: DualRoleCategory
+  allowedCategories?: readonly DualRoleCategory[]
+  abilityIds: readonly DualAbilityId[]
+  resourceSpecs: readonly DualCardResourceSpec[]
+  tags: readonly string[]
+}
+
+// Compatibility name for components that still describe a card definition as a role.
+export type DualRoleDefinition = DualCardDefinition
+
+export interface DualCardInstance {
+  id: string
+  definitionId: DualCardId
+  seat: number
+  slot: DualIdentitySlot
+  lifecycle: DualCardLifecycle
+  resources: Partial<Record<DualCardResourceSpec['id'], number>>
+  statuses: DualCardStatus[]
+}
+
+export type DualCardStatus =
+  | { type: 'hidden-wolf-learned-role'; learnedRoleId: DualCardId }
+  | { type: 'silenced'; untilRound: number }
+
+export interface DualMatchVariantDraft {
   goldBabyLimit: number
   wolfPiercing: boolean
   seerRevealsRole: boolean
@@ -22,14 +85,30 @@ export interface DualRules {
   rolePriority: DualRoleId[]
   witchFirstNightSelfSave: boolean
   witchLaterSelfSave: boolean
+  witchCanUseBothPotions: boolean
+  bombDeathAllowsShot: boolean | null
+}
+
+export interface DualMatchVariants extends Omit<DualMatchVariantDraft, 'bombDeathAllowsShot'> {
+  bombDeathAllowsShot: boolean
 }
 
 export interface DualGameConfig {
+  schemaVersion: 1
+  rulesetId: 'dual-first-13'
+  boardPresetId: 'first-fixed-13' | null
   participantCount: number
   seatCount: number
   identityCount: number
-  roleCounts: Record<DualRoleId, number>
-  rules: DualRules
+  cardCounts: Record<DualCardId, number>
+  variants: DualMatchVariants
+}
+
+export const confirmMatchVariants = (draft: DualMatchVariantDraft): DualMatchVariants => {
+  if (draft.bombDeathAllowsShot === null) {
+    throw new Error('bombDeathAllowsShot must be selected before confirming a match')
+  }
+  return { ...draft, bombDeathAllowsShot: draft.bombDeathAllowsShot }
 }
 
 export interface DualSeatAssignment {
@@ -46,67 +125,96 @@ export type DualGameStep =
   | 'night-intro'
   | 'gold-babies'
   | 'wolves'
+  | 'wolf-beauty-charm'
   | 'seer'
   | 'seer-result'
   | 'witch-info'
   | 'witch-save'
   | 'witch-poison'
   | 'hunter-check'
+  | 'wolf-king-check'
   | 'elder'
+  | 'hidden-wolf-action'
+  | 'crow'
+  | 'gravedigger'
+  | 'sequence-prince'
+  | 'bomb'
+  | 'idiot'
+  | 'old-rogue'
+  | 'hidden-wolf-learn'
   | 'night-resolve'
   | 'sheriff-election'
+  | 'death-shot'
+  | 'sheriff-transfer'
   | 'dawn'
+  | 'dawn-shots'
+  | 'bomb-resolve'
+  | 'old-rogue-resolve'
   | 'day-vote'
+  | 'sequence-prince-decision'
+  | 'idiot-reveal'
   | 'day-result'
   | 'game-over'
 
 export interface DualSelections {
   wolfTarget: number | null
+  wolfTargetIdentityKey: string | null
   seerTarget: number | null
+  seerTargetIdentityKey: string | null
+  elderTarget: number | null
+  elderTargetIdentityKey: string | null
+  hiddenWolfTarget: number | null
+  hiddenWolfTargetIdentityKey: string | null
+  hiddenWolfLearnTarget: number | null
+  hiddenWolfLearnTargetIdentityKey: string | null
+  wolfBeautyCharmTarget: number | null
+  wolfBeautyCharmTargetIdentityKey: string | null
+  crowTarget: number | null
+  crowTargetIdentityKey: string | null
   witchSave: boolean | null
+  witchSaveTargetIdentityKey: string | null
   witchPoisonTarget: number | null
+  witchPoisonTargetIdentityKey: string | null
   exileTarget: number | null
+  exileTargetIdentityKey: string | null
+  exileVoterSeats: number[]
 }
 
 export interface DualIdentityDeath {
   seat: number
   slot: DualIdentitySlot
   roleId: DualRoleId
-  source: 'wolf' | 'poison' | 'exile' | 'admin'
-}
-
-export interface DualGameEvent {
-  id: string
-  round: number
-  phase: 'setup' | 'night' | 'day' | 'result' | 'admin'
-  label: string
-  detail: string
-  kind?:
-    | 'identity-sync'
-    | 'gold-baby-confirm'
-    | 'wolf-target'
-    | 'seer-check'
-    | 'witch-save'
-    | 'witch-poison'
-    | 'night-resolve'
-    | 'sheriff'
-    | 'exile'
-    | 'system'
-  actorSeats?: number[]
-  targetSeats?: number[]
-  actorIdentityKeys?: string[]
-  targetIdentityKeys?: string[]
-  outcome?: string
+  source: 'wolf' | 'poison' | 'exile' | 'shot' | 'bomb' | 'charm' | 'admin'
 }
 
 export interface DualGameResult {
   winner: DualCamp | 'draw' | 'ongoing'
-  reason: string
+  reason: DualGameResultReason
   rounds: number
   events: DualGameEvent[]
 }
 
+export type DualGameResultReason =
+  | { code: 'manual-mock-complete' }
+  | {
+      code: 'all-wolves-dead'
+      effectType: 'wolf-attack' | 'poison' | 'exile' | 'shot' | 'bomb' | 'charm'
+    }
+  | {
+      code: 'all-gold-babies-dead'
+      effectType: 'wolf-attack' | 'poison' | 'exile' | 'shot' | 'bomb' | 'charm'
+    }
+  | {
+      code: 'simultaneous-victory'
+      effectType: 'wolf-attack' | 'poison' | 'exile' | 'shot' | 'bomb' | 'charm'
+    }
+  | { code: 'admin-all-wolves-dead' }
+  | { code: 'admin-no-gold-baby-alive' }
+
 export const dualIdentityKey = (seat: number, slot: DualIdentitySlot) => `${seat}:${slot}`
+
+export const dualCardInstanceId = (seat: number, slot: DualIdentitySlot) =>
+  `dual-card:${dualIdentityKey(seat, slot)}`
 
 export const participantIdentityCount = (participantCount: number) => participantCount * 2 - 1
 

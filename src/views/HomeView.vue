@@ -53,11 +53,11 @@ const createGame = async () => {
           上牌先行、下牌接替。登记两张身份，跟随当前生效牌主持行动，并分别追踪每条生命。
         </p>
         <AppButton block data-testid="create-game" @click="createGame">
-          {{ isDualMode ? '开始双身份 Mock' : '创建新游戏' }}
+          {{ isDualMode ? '开始双身份游戏' : '创建新游戏' }}
           <span aria-hidden="true">→</span>
         </AppButton>
         <p v-if="isDualMode" class="mode-notice" role="status">
-          当前为可交互 Mock；尚未定稿的角色技能会在流程中明确提示。
+          第一套固定 7 人、13 张身份牌板子；尚未定稿的角色技能会在流程中明确提示。
         </p>
         <p class="privacy-note">
           <svg viewBox="0 0 24 24" aria-hidden="true">

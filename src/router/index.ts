@@ -64,6 +64,10 @@ const router = createRouter({
 router.beforeEach((to) => {
   const game = useGameStore()
   const dualGame = useDualGameStore()
+  if (to.name === 'dual-setup' && (game.mode !== 'dual' || !game.created)) {
+    game.setGameMode('dual')
+    game.createGame()
+  }
   if (String(to.name).startsWith('dual-') && (game.mode !== 'dual' || !game.created)) {
     return { name: 'home' }
   }

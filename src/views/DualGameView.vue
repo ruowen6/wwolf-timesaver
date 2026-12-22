@@ -5,43 +5,51 @@ import AppButton from '@/components/common/AppButton.vue'
 import AppProgress from '@/components/common/AppProgress.vue'
 import SaveStatus from '@/components/common/SaveStatus.vue'
 import DualRoundTable from '@/components/dual/DualRoundTable.vue'
+import GodToolbox from '@/components/dual/GodToolbox.vue'
 import IdentityReveal from '@/components/game/IdentityReveal.vue'
 import PromptPanel from '@/components/game/PromptPanel.vue'
 import SeatGrid from '@/components/game/SeatGrid.vue'
-import type { DualGameStep, DualPlayerIdentitySlot, DualRoleId } from '@/domain/dualGame'
+import { dualRoleOrder, dualWolfRoleIds } from '@/domain/dualCards'
+import type { DualGameStep, DualRoleId } from '@/domain/dualGame'
 import { dualIdentityKey } from '@/domain/dualGame'
 import type { SeatView } from '@/domain/game'
-import { dualRoleById, dualRoleOrder, dualWolfRoleIds } from '@/mocks/dualBoard'
+import { renderGameResultReason } from '@/i18n'
+import { dualRoleById } from '@/presentation/dualCards'
 import { useDualGameStore } from '@/stores/dualGame'
 
 const game = useDualGameStore()
 const router = useRouter()
 const selected = ref<string[]>([])
 const selectedGoldBabySeats = ref<number[]>([])
+const selectedVoterSeats = ref<number[]>([])
 const choice = ref<boolean | null>(null)
 const viewedPrivateInfo = ref(false)
 const error = ref('')
 const notice = ref('')
-const adminSeat = ref(1)
-const adminSlot = ref<DualPlayerIdentitySlot>('upper')
-const adminRole = ref<DualRoleId>('villager')
-const adminAlive = ref(true)
-
+const recordingTie = ref(false)
+const victoryCandidateReason = computed(() =>
+  game.currentVictoryCandidate
+    ? renderGameResultReason(game.currentVictoryCandidate.reason, 'zh-CN')
+    : '',
+)
 const registrationRoleId = computed<DualRoleId | null>(() => {
-  const roleIds: DualRoleId[] =
-    game.step === 'wolves'
-      ? dualWolfRoleIds
-      : game.step === 'seer'
-        ? ['seer']
-        : game.step === 'witch-info'
-          ? ['witch']
-          : game.step === 'hunter-check'
-            ? ['hunter']
-            : game.step === 'elder'
-              ? ['elder']
-              : []
+  const roleIdsByStep: Partial<Record<DualGameStep, DualRoleId[]>> = {
+    elder: ['elder'],
+    wolves: dualWolfRoleIds,
+    'hidden-wolf-action': ['hidden_wolf'],
+    'witch-info': ['witch'],
+    'hunter-check': ['hunter'],
+    crow: ['crow'],
+    gravedigger: ['gravedigger'],
+    'sequence-prince': ['sequence_prince'],
+    bomb: ['bomb'],
+    idiot: ['idiot'],
+    'old-rogue': ['old_rogue'],
+    seer: ['seer'],
+  }
+  const roleIds = roleIdsByStep[game.step] ?? []
   return (
-    roleIds.find((roleId) => game.identityCountByRole(roleId) !== game.config.roleCounts[roleId]) ??
+    roleIds.find((roleId) => game.identityCountByRole(roleId) !== game.config.cardCounts[roleId]) ??
     null
   )
 })
@@ -49,7 +57,7 @@ const registrationRole = computed(() =>
   registrationRoleId.value ? dualRoleById[registrationRoleId.value] : null,
 )
 const registrationCount = computed(() =>
-  registrationRoleId.value ? game.config.roleCounts[registrationRoleId.value] : 0,
+  registrationRoleId.value ? game.config.cardCounts[registrationRoleId.value] : 0,
 )
 const isRegisteringIdentity = computed(() => Boolean(registrationRoleId.value))
 const registeredIdentityCount = computed(() =>
@@ -58,30 +66,67 @@ const registeredIdentityCount = computed(() =>
 const allSpecialRolesRegistered = computed(() =>
   dualRoleOrder
     .filter((roleId) => roleId !== 'villager')
-    .every((roleId) => game.identityCountByRole(roleId) === game.config.roleCounts[roleId]),
+    .every((roleId) => game.identityCountByRole(roleId) === game.config.cardCounts[roleId]),
 )
 const identityBlocked = computed(
   () => allSpecialRolesRegistered.value && !game.identityConfirmed && !registrationRoleId.value,
 )
 const goldBabySeatViews = computed<SeatView[]>(() => game.playerSeats.map((number) => ({ number })))
+const voterSeatViews = computed<SeatView[]>(() =>
+  game.seats.map((number) => ({
+    number,
+    dead: !game.activeIdentityBySeat(number),
+    unavailableReason:
+      game.dayVoteTieCount === 1 && game.dayVoteTieCandidateSeats.includes(number)
+        ? '平票 PK 台玩家不能投票'
+        : game.activeIdentityBySeat(number) && !game.seatCanVote(number)
+          ? '白痴翻牌后已失去投票权'
+          : undefined,
+  })),
+)
 
 const stepProgress: Record<DualGameStep, number> = {
   'night-intro': 1,
   'gold-babies': 2,
   wolves: 3,
+  'wolf-beauty-charm': 4,
   seer: 4,
   'seer-result': 5,
   'witch-info': 6,
   'witch-save': 7,
   'witch-poison': 8,
   'hunter-check': 9,
-  elder: 10,
-  'night-resolve': 11,
-  'sheriff-election': 12,
-  dawn: 13,
-  'day-vote': 14,
-  'day-result': 15,
-  'game-over': 16,
+  'wolf-king-check': 10,
+  elder: 3,
+  'hidden-wolf-action': 5,
+  crow: 11,
+  gravedigger: 12,
+  'sequence-prince': 13,
+  bomb: 14,
+  idiot: 15,
+  'old-rogue': 16,
+  'hidden-wolf-learn': 17,
+  'night-resolve': 19,
+  'sheriff-election': 20,
+  'death-shot': 21,
+  'sheriff-transfer': 21,
+  dawn: 22,
+  'dawn-shots': 22,
+  'bomb-resolve': 22,
+  'old-rogue-resolve': 23,
+  'day-vote': 23,
+  'sequence-prince-decision': 24,
+  'idiot-reveal': 24,
+  'day-result': 24,
+  'game-over': 25,
+}
+
+const fixedPlaceholderStepLabels: Partial<Record<DualGameStep, string>> = {
+  'wolf-king-check': '狼王',
+  'sequence-prince': '定序王子',
+  bomb: '炸弹人',
+  idiot: '白痴',
+  'old-rogue': '老流氓',
 }
 
 const prompt = computed(() => {
@@ -95,9 +140,24 @@ const prompt = computed(() => {
       tone: 'night' as const,
     }
   }
-  const content: Record<
-    DualGameStep,
-    { eyebrow: string; title: string; prompt: string; instruction: string; tone: 'night' | 'day' }
+  const placeholderLabel = fixedPlaceholderStepLabels[game.step]
+  if (placeholderLabel) {
+    return {
+      eyebrow: `第 ${game.round} 夜 · ${placeholderLabel}`,
+      title: `${placeholderLabel}请睁眼`,
+      prompt: `请按正式夜序完成${placeholderLabel}主持确认。`,
+      instruction:
+        game.round === 1
+          ? '身份已经在本步骤登记；尚未确认的技能目标细节暂不自动执行。'
+          : '主持词保持一致；若身份已失效，系统仍保留本步骤避免泄露信息。',
+      tone: 'night' as const,
+    }
+  }
+  const content: Partial<
+    Record<
+      DualGameStep,
+      { eyebrow: string; title: string; prompt: string; instruction: string; tone: 'night' | 'day' }
+    >
   > = {
     'night-intro': {
       eyebrow: `第 ${game.round} 夜 · 准备`,
@@ -110,14 +170,23 @@ const prompt = computed(() => {
       eyebrow: '第一夜 · 金宝宝确认',
       title: '金宝宝请睁眼',
       prompt: '请金宝宝睁眼互认，上帝同步标记他们的座位。',
-      instruction: `点击整张玩家号牌；1号上帝不参与，至少选择1人且最多选择 ${game.config.rules.goldBabyLimit} 人。`,
+      instruction: `点击整张玩家号牌；1号上帝不参与，至少选择1人且最多选择 ${game.config.variants.goldBabyLimit} 人。`,
       tone: 'night',
     },
     wolves: {
       eyebrow: `第 ${game.round} 夜 · 狼人`,
-      title: game.hasActiveWolf ? '狼人请选择击杀目标' : '本夜没有生效狼人',
-      prompt: game.hasActiveWolf ? '请选择今晚要击杀的玩家。' : '所有存活狼牌都在下牌，本夜空刀。',
-      instruction: '只能点选玩家当前生效的半张号牌；下牌狼人尚未启用时不参与行动。',
+      title: game.hasActiveWolfTeam ? '狼人请选择击杀目标' : '本夜没有生效普通狼队',
+      prompt: game.hasActiveWolfTeam ? '请选择今晚要击杀的玩家。' : '所有非隐狼狼牌均未生效或已出局，本步骤空刀。',
+      instruction: game.hasActiveWolfTeam
+        ? '可选择一张当前生效牌，也可不选目标主动空刀；下牌狼人尚未启用时不参与行动。'
+        : '主持词保持一致；确认后记录“场上无狼导致空刀”。',
+      tone: 'night',
+    },
+    'wolf-beauty-charm': {
+      eyebrow: `第 ${game.round} 夜 · 狼美人`,
+      title: game.isRoleActive('wolf_beauty') ? '选择魅惑目标' : '本夜没有生效狼美人',
+      prompt: '狼美人死亡时，前一夜的魅惑目标将依次殉情死亡。',
+      instruction: '可以空选；被魅惑连带的猎人或狼王不能开枪，老流氓免疫。',
       tone: 'night',
     },
     seer: {
@@ -174,26 +243,87 @@ const prompt = computed(() => {
     },
     elder: {
       eyebrow: `第 ${game.round} 夜 · 禁言长老`,
-      title: game.isRoleActive('elder') ? '确认禁言长老状态' : '本夜没有生效禁言长老',
+      title: game.isRoleActive('elder') ? '选择次日禁言目标' : '本夜没有生效禁言长老',
       prompt: game.isRoleActive('elder')
-        ? '禁言长老请确认身份。'
+        ? '禁言长老请选择一名玩家，该玩家今天白天只能用手势表达。'
         : '禁言长老只登记在未启用的下牌，本夜不行动。',
-      instruction: '禁言目标和持续时间尚未定稿，本演示暂不自动选择目标。',
+      instruction: '可以空选；不能连续两夜禁言同一玩家。效果跟随玩家，不因上牌当夜死亡而转移目标。',
       tone: 'night',
+    },
+    'hidden-wolf-action': {
+      eyebrow: `第 ${game.round} 夜 · 隐狼`,
+      title: game.hiddenWolfCanCarry ? '隐狼已带刀' : '隐狼尚未带刀',
+      prompt: game.hiddenWolfCanCarry
+        ? '其它狼人身份已全部出局，请选择今夜击杀目标。'
+        : '请向隐狼示意当前狼队；本夜不参与普通狼刀。',
+      instruction: game.hiddenWolfCanCarry ? '可选择当前生效身份，也可主动空刀。' : '确认后继续。',
+      tone: 'night',
+    },
+    crow: {
+      eyebrow: `第 ${game.round} 夜 · 乌鸦`,
+      title: game.isRoleActive('crow') ? '选择诅咒目标' : '本夜没有生效乌鸦',
+      prompt: '被诅咒玩家在今天放逐投票中额外获得 1 票。',
+      instruction: '可以空选；不能连续两夜诅咒同一玩家。',
+      tone: 'night',
+    },
+    gravedigger: {
+      eyebrow: `第 ${game.round} 夜 · 守墓人`,
+      title: '查看上一个放逐身份',
+      prompt: game.round === 1 ? '首夜只登记身份，没有可查看的放逐信息。' : '请私下向守墓人示意阵营。',
+      instruction: '只查看上一个实际放逐死亡的具体身份。',
+      tone: 'night',
+    },
+    'hidden-wolf-learn': {
+      eyebrow: `第 ${game.round} 夜 · 隐狼学习`,
+      title: '选择要学习的玩家',
+      prompt: '学习结果只供系统记录，不向隐狼公开。',
+      instruction: '可以空选；若预言家后续精确查验该隐狼，显示学习到的身份，阵营仍为好人。',
+      tone: 'night',
+    },
+    'death-shot': {
+      eyebrow: `第 ${game.round} ${game.settlementWindow?.phase === 'night' ? '夜' : '天'} · 死亡技能`,
+      title: `${game.currentDeathShotCardId === 'wolf_king' ? '狼王' : '猎人'}是否开枪？`,
+      prompt: '可以选择一张场上当前生效的身份带走，也可放弃开枪。',
+      instruction: '待结算死亡、未启用下牌和已死亡身份不能成为目标；开枪后立即逐项结算。',
+      tone: game.settlementWindow?.phase === 'night' ? 'night' : 'day',
     },
     'night-resolve': {
       eyebrow: `第 ${game.round} 夜 · 统一结算`,
-      title: '所有人请闭眼',
-      prompt: '夜间身份与行动已经记录，现在按顺序结算。',
-      instruction: '先结算狼刀，再结算毒药；每个结算点都会检查胜负。',
+      title: game.currentVictoryCandidate
+        ? '检测到候选胜负'
+        : game.round === 1 && !game.sheriffElectionCompleted
+          ? '夜间行动已收齐'
+          : '所有人请闭眼',
+      prompt:
+        victoryCandidateReason.value ||
+        (game.round === 1 && !game.sheriffElectionCompleted
+          ? '暂不结算或公布夜间死亡，先完成警长竞选。'
+          : '警长已经确认，现在按顺序结算夜间效果。'),
+      instruction: game.currentVictoryCandidate
+        ? '上帝可以现在判断游戏结束，或继续执行队列中的后续效果。'
+        : game.round === 1 && !game.sheriffElectionCompleted
+          ? '狼刀与毒药目标仍是未结算的生效身份；这些玩家仍可参选并当选警长。'
+          : game.settlementWindow?.status === 'awaiting-close'
+            ? '效果已全部结算；若警长待死亡，先处置警徽，再关闭窗口并启用下牌。'
+            : '先结算狼刀，再结算毒药；每个可能改变胜负的节点只生成候选结果。',
       tone: 'night',
     },
     'sheriff-election': {
-      eyebrow: '第一天 · 警长竞选',
+      eyebrow: '第一夜 · 警长竞选',
       title: '记录警长结果',
       prompt: '请选择最终获得警徽的玩家。',
-      instruction: '首夜死亡信息暂不公布；可选择警徽流失。',
-      tone: 'day',
+      instruction: '此时仍在夜里，夜间死亡尚未结算或公布；所有当前生效身份仍可当选。',
+      tone: 'night',
+    },
+    'sheriff-transfer': {
+      eyebrow:
+        game.settlementWindow?.phase === 'night'
+          ? `第 ${game.round} 夜 · 死亡警长处置警徽`
+          : `第 ${game.round} 天 · 死亡警长处置警徽`,
+      title: '移交或撕毁警徽',
+      prompt: '当选警长的身份将在本次夜间结算中死亡，请先处置警徽。',
+      instruction: '死亡上牌仍在处理警徽，下牌尚未启动，因此不能把警徽移交给自己的下牌。',
+      tone: game.settlementWindow?.phase === 'night' ? 'night' : 'day',
     },
     dawn: {
       eyebrow: `第 ${game.round} 天 · 天亮`,
@@ -202,29 +332,83 @@ const prompt = computed(() => {
       instruction: '现场不公开死亡身份；身份信息只保留在主持和复盘界面。',
       tone: 'day',
     },
+    'dawn-shots': {
+      eyebrow: `第 ${game.round} 天 · 天亮后死亡技能`,
+      title: game.currentVictoryCandidate ? '开枪产生候选胜负' : '处理天亮后的开枪结果',
+      prompt: victoryCandidateReason.value || '昨夜死亡信息已经公布，现在结算可发动的猎人或狼王开枪。',
+      instruction: '枪牌选择在天亮后进行；处理完全部连锁开枪，再进入白天发言与投票。',
+      tone: 'day',
+    },
+    'bomb-resolve': {
+      eyebrow: `第 ${game.round} 天 · 炸弹引爆`,
+      title: game.currentVictoryCandidate ? '炸弹产生候选胜负' : '结算炸弹波及',
+      prompt: victoryCandidateReason.value || '上一个白天投给炸弹人的玩家，其当前生效身份同时受到炸弹伤害。',
+      instruction: '多个目标属于同一同时死亡组；枪牌是否能开枪按开局配置判定。',
+      tone: 'day',
+    },
+    'old-rogue-resolve': {
+      eyebrow: `第 ${game.round} 天 · 发言结束`,
+      title: game.currentVictoryCandidate ? '延迟死亡产生候选胜负' : '结算老流氓状态',
+      prompt: victoryCandidateReason.value || '确认白天发言已结束，处理此时到期的中毒或负伤。',
+      instruction: '老流氓在延迟期间仍使用当前身份；到期后才进入死亡结算窗口。',
+      tone: 'day',
+    },
     'day-vote': {
       eyebrow: `第 ${game.round} 天 · 放逐`,
-      title: '记录最终放逐',
-      prompt: '线下发言与投票完成后，选择最终被放逐的玩家。',
-      instruction: '圆桌上的相对位置也将用于后续死左死右、警左警右发言顺序。',
+      title: recordingTie.value
+        ? game.dayVoteTieCount === 1
+          ? '记录 PK 重投平票'
+          : '记录首次平票'
+        : game.dayVoteTieCount === 1
+          ? '平票玩家 PK 重投'
+          : '记录最终放逐',
+      prompt: recordingTie.value
+        ? '请选择所有同票玩家；首次平票进入 PK 重投，重投仍平票则本轮无人放逐。'
+        : game.dayVoteTieCount === 1
+          ? `本次只能在 ${game.dayVoteTieCandidateSeats.join('、')} 号中产生放逐结果；PK 台玩家不能投票。`
+          : '线下发言与投票完成后，选择最终被放逐的玩家。',
+      instruction: recordingTie.value
+        ? '至少选择两名同票玩家后确认平票。'
+        : `${game.silencedSeatForToday ? `${game.silencedSeatForToday} 号被禁言；` : ''}${game.crowMarkedSeatForToday ? `${game.crowMarkedSeatForToday} 号带乌鸦 +1 票；` : ''}请同时勾选投给被放逐者的所有座位，供炸弹人技能结算。`,
+      tone: 'day',
+    },
+    'sequence-prince-decision': {
+      eyebrow: `第 ${game.round} 天 · 首次投票后`,
+      title: '定序王子是否发动？',
+      prompt: '发动后撤销刚才的放逐结果，定序王子额外发言一次，然后重新投票。',
+      instruction: '每局全局只能发动一次；同一白天的重新投票不再询问。',
+      tone: 'day',
+    },
+    'idiot-reveal': {
+      eyebrow: `第 ${game.round} 天 · 白痴被放逐`,
+      title: '白痴是否翻牌？',
+      prompt: '翻牌可免疫这次放逐，仍可发言但永久失去该身份的投票权。',
+      instruction: '不翻牌则正常放逐死亡；非放逐死亡不能发动。',
       tone: 'day',
     },
     'day-result': {
       eyebrow: `第 ${game.round} 天 · 已记录`,
-      title: '放逐结果已确认',
-      prompt: '白天记录完成，可以进入下一夜或查看复盘。',
+      title: game.dayVoteTieCount >= 2 ? '重投仍平票' : '放逐结果已确认',
+      prompt: game.dayVoteTieCount >= 2
+        ? '本轮无人被放逐，可以进入下一夜。'
+        : '白天记录完成，可以进入下一夜或查看复盘。',
       instruction: '下牌若已接替，会在圆桌号牌上加重显示。',
       tone: 'day',
     },
     'game-over': {
       eyebrow: '胜负条件已触发',
-      title: game.result?.winner === 'good' ? '好人阵营胜利' : '狼人阵营胜利',
-      prompt: game.result?.reason ?? '本局已经结束。',
+      title:
+        game.result?.winner === 'good'
+          ? '好人阵营胜利'
+          : game.result?.winner === 'wolf'
+            ? '狼人阵营胜利'
+            : '本局平局',
+      prompt: game.result ? renderGameResultReason(game.result.reason, 'zh-CN') : '本局已经结束。',
       instruction: '进入复盘查看带身份上下文的完整事件时间线。',
       tone: 'day',
     },
   }
-  return content[game.step]
+  return content[game.step]!
 })
 
 const activeKeyForSeat = (seat: number | null) => {
@@ -235,6 +419,19 @@ const activeKeyForSeat = (seat: number | null) => {
   return !game.identityConfirmed && game.assignments[seat] ? [dualIdentityKey(seat, 'upper')] : []
 }
 const selectedSeat = () => Number(selected.value[0]?.split(':')[0]) || null
+const sheriffTransferSourceSeat = computed(
+  () => Number(game.sheriffTransferFromIdentityKey?.split(':')[0]) || null,
+)
+const unavailableTargetSeats = computed(() => {
+  if (game.step === 'sheriff-transfer' && sheriffTransferSourceSeat.value) {
+    return [1, sheriffTransferSourceSeat.value]
+  }
+  if (game.step === 'sheriff-election') return [1]
+  if (game.step === 'day-vote' && game.dayVoteTieCount === 1) {
+    return game.seats.filter((seat) => !game.dayVoteTieCandidateSeats.includes(seat))
+  }
+  return []
+})
 const activeIdentityLabel = (seat: number | null) => {
   if (!seat) return '本夜无人被击杀'
   const identity = game.activeIdentityBySeat(seat)
@@ -246,24 +443,66 @@ const activeIdentityLabel = (seat: number | null) => {
         ? `${seat} 号上牌（身份待同步）`
         : `${seat} 号玩家`
 }
+const lockedIdentityLabel = (key: string | null, fallbackSeat: number | null) => {
+  if (!key) return activeIdentityLabel(fallbackSeat)
+  const [seatValue, slotValue] = key.split(':')
+  const seat = Number(seatValue)
+  const slot = slotValue === 'god' ? 'god' : slotValue === 'lower' ? 'lower' : 'upper'
+  const roleId = slot === 'god' ? game.moderatorRole : game.assignments[seat]?.[slot]
+  const slotLabel = slot === 'god' ? '上帝牌' : slot === 'upper' ? '上牌' : '下牌'
+  return `${seat} 号${slotLabel}${roleId ? dualRoleById[roleId].name : '待登记身份'}`
+}
 
 const resetControls = () => {
   error.value = ''
+  recordingTie.value = false
   viewedPrivateInfo.value = false
   choice.value = null
   selectedGoldBabySeats.value = game.step === 'gold-babies' ? [...game.goldBabyMarkers] : []
+  selectedVoterSeats.value =
+    game.step === 'day-vote' ? [...game.selections.exileVoterSeats] : []
   if (registrationRoleId.value) {
     selected.value = game.identityKeysByRole(registrationRoleId.value)
     return
   }
-  if (game.step === 'wolves') selected.value = activeKeyForSeat(game.selections.wolfTarget)
-  else if (game.step === 'seer') selected.value = activeKeyForSeat(game.selections.seerTarget)
-  else if (game.step === 'witch-poison') {
-    selected.value = activeKeyForSeat(game.selections.witchPoisonTarget)
+  if (game.step === 'wolves') {
+    selected.value = game.selections.wolfTargetIdentityKey
+      ? [game.selections.wolfTargetIdentityKey]
+      : activeKeyForSeat(game.selections.wolfTarget)
+  } else if (game.step === 'wolf-beauty-charm') {
+    selected.value = game.selections.wolfBeautyCharmTargetIdentityKey
+      ? [game.selections.wolfBeautyCharmTargetIdentityKey]
+      : activeKeyForSeat(game.selections.wolfBeautyCharmTarget)
+  } else if (game.step === 'seer') {
+    selected.value = game.selections.seerTargetIdentityKey
+      ? [game.selections.seerTargetIdentityKey]
+      : activeKeyForSeat(game.selections.seerTarget)
+  } else if (game.step === 'witch-poison') {
+    selected.value = game.selections.witchPoisonTargetIdentityKey
+      ? [game.selections.witchPoisonTargetIdentityKey]
+      : activeKeyForSeat(game.selections.witchPoisonTarget)
     choice.value = game.selections.witchPoisonTarget ? true : null
-  } else if (game.step === 'day-vote')
-    selected.value = activeKeyForSeat(game.selections.exileTarget)
-  else selected.value = []
+  } else if (game.step === 'elder') {
+    selected.value = game.selections.elderTargetIdentityKey
+      ? [game.selections.elderTargetIdentityKey]
+      : activeKeyForSeat(game.selections.elderTarget)
+  } else if (game.step === 'hidden-wolf-action') {
+    selected.value = game.selections.hiddenWolfTargetIdentityKey
+      ? [game.selections.hiddenWolfTargetIdentityKey]
+      : activeKeyForSeat(game.selections.hiddenWolfTarget)
+  } else if (game.step === 'crow') {
+    selected.value = game.selections.crowTargetIdentityKey
+      ? [game.selections.crowTargetIdentityKey]
+      : activeKeyForSeat(game.selections.crowTarget)
+  } else if (game.step === 'hidden-wolf-learn') {
+    selected.value = game.selections.hiddenWolfLearnTargetIdentityKey
+      ? [game.selections.hiddenWolfLearnTargetIdentityKey]
+      : activeKeyForSeat(game.selections.hiddenWolfLearnTarget)
+  } else if (game.step === 'day-vote') {
+    selected.value = game.selections.exileTargetIdentityKey
+      ? [game.selections.exileTargetIdentityKey]
+      : activeKeyForSeat(game.selections.exileTarget)
+  } else selected.value = []
 }
 
 watch([() => game.step, registrationRoleId], resetControls, { immediate: true })
@@ -271,6 +510,13 @@ watch([() => game.step, registrationRoleId], resetControls, { immediate: true })
 const repeatPrompt = () => {
   notice.value = '主持词已保持在屏幕上，可以再念一遍。'
   window.setTimeout(() => (notice.value = ''), 1800)
+}
+
+const toggleTieMode = () => {
+  recordingTie.value = !recordingTie.value
+  selected.value = []
+  selectedVoterSeats.value = []
+  error.value = ''
 }
 
 const registerIdentity = () => {
@@ -311,14 +557,16 @@ const continueStep = async () => {
       break
     case 'gold-babies':
       if (!game.confirmGoldBabies(selectedGoldBabySeats.value)) {
-        error.value = `请选择 1 至 ${game.config.rules.goldBabyLimit} 名金宝宝玩家。`
+        error.value = `请选择 1 至 ${game.config.variants.goldBabyLimit} 名金宝宝玩家。`
       }
       break
     case 'wolves': {
-      const seat = game.hasActiveWolf ? requireTarget('还缺 1 个狼刀目标。') : null
-      if (!game.hasActiveWolf || seat) game.confirmWolfTarget(seat)
+      game.confirmWolfTarget(selectedSeat())
       break
     }
+    case 'wolf-beauty-charm':
+      game.confirmWolfBeautyCharm(selectedSeat())
+      break
     case 'seer': {
       if (!game.isRoleActive('seer')) game.skipInactiveRole('seer')
       else {
@@ -352,28 +600,114 @@ const continueStep = async () => {
       if (!game.isRoleActive('hunter')) game.skipInactiveRole('hunter')
       else game.confirmHunterCheck()
       break
+    case 'wolf-king-check':
+    case 'sequence-prince':
+    case 'bomb':
+    case 'idiot':
+    case 'old-rogue':
+      game.confirmFixedNightStep(
+        game.step === 'wolf-king-check'
+          ? 'wolf-king-status'
+          : game.step === 'sequence-prince'
+            ? 'sequence_prince'
+            : game.step === 'old-rogue'
+              ? 'old_rogue'
+              : game.step,
+      )
+      break
+    case 'hidden-wolf-action':
+      if (!game.confirmHiddenWolfTarget(selectedSeat())) error.value = '隐狼尚未带刀，不能选择击杀目标。'
+      break
+    case 'crow':
+      if (!game.isRoleActive('crow')) game.confirmCrowTarget(null)
+      else if (!game.confirmCrowTarget(selectedSeat())) error.value = '乌鸦不能连续两夜诅咒同一玩家。'
+      break
+    case 'gravedigger':
+      if (game.round > 1 && game.isRoleActive('gravedigger') && !viewedPrivateInfo.value) {
+        error.value = '请先查看并向守墓人示意信息。'
+      } else game.confirmGravediggerInfo()
+      break
+    case 'hidden-wolf-learn':
+      game.confirmHiddenWolfLearn(selectedSeat())
+      break
     case 'elder':
       if (!game.isRoleActive('elder')) game.skipInactiveRole('elder')
-      else game.confirmElderAction()
+      else if (!game.confirmElderTarget(selectedSeat())) error.value = '禁言长老不能连续两夜禁言同一玩家。'
+      break
+    case 'death-shot':
+      if (!game.confirmDeathShot(selectedSeat())) error.value = '请选择一张当前生效身份，或不选目标放弃开枪。'
       break
     case 'night-resolve':
-      game.resolveNight()
+      if (game.settlementWindow?.status === 'candidate-decision') game.continueSettlement()
+      else if (game.settlementWindow?.status === 'awaiting-close') game.closeSettlementWindow()
+      else game.resolveNight()
       break
     case 'sheriff-election': {
       const seat = requireTarget('请选择警长，或点击“警徽流失”。')
       if (seat) game.confirmSheriff(seat)
       break
     }
+    case 'sheriff-transfer': {
+      const seat = requireTarget('请选择警徽接收者，或点击“撕毁警徽”。')
+      if (seat && !game.confirmSheriffTransfer(seat)) {
+        error.value = '警徽不能移交给死亡警长自己的下牌，请选择其他仍可接任的玩家。'
+      }
+      break
+    }
     case 'dawn':
       game.confirmDawn()
       break
+    case 'dawn-shots':
+      if (game.settlementWindow?.status === 'candidate-decision') game.continueSettlement()
+      else if (game.settlementWindow?.status === 'awaiting-close') game.closeSettlementWindow()
+      break
+    case 'bomb-resolve':
+      if (game.settlementWindow?.status === 'candidate-decision') game.continueSettlement()
+      else if (game.settlementWindow?.status === 'awaiting-close') game.closeSettlementWindow()
+      break
+    case 'old-rogue-resolve':
+      if (
+        game.settlementWindow?.status === 'candidate-decision' &&
+        game.settlementWindow.effects.some((effect) => effect.id.includes(':old-rogue'))
+      ) game.continueSettlement()
+      else if (
+        game.settlementWindow?.status === 'awaiting-close' &&
+        game.settlementWindow.effects.some((effect) => effect.id.includes(':old-rogue'))
+      ) game.closeSettlementWindow()
+      else game.resolveDueOldRogueDeaths()
+      break
     case 'day-vote': {
+      if (recordingTie.value) {
+        const tiedSeats = selected.value.map((key) => Number(key.split(':')[0]))
+        if (!game.confirmExileTie(tiedSeats)) {
+          error.value = '请至少选择两名当前可参与平票的玩家。'
+        } else {
+          recordingTie.value = false
+          selected.value = []
+          selectedVoterSeats.value = []
+        }
+        break
+      }
       const seat = requireTarget('还缺最终放逐玩家。')
-      if (seat) game.confirmExile(seat)
+      if (seat && !game.confirmExile(seat, selectedVoterSeats.value)) {
+        error.value = '放逐目标或投票人不符合当前投票规则。'
+      }
       break
     }
+    case 'sequence-prince-decision':
+      if (choice.value === null) error.value = '请选择是否发动定序王子。'
+      else game.confirmSequencePrince(choice.value)
+      break
+    case 'idiot-reveal':
+      if (choice.value === null) error.value = '请选择白痴是否翻牌。'
+      else game.confirmIdiotReveal(choice.value)
+      break
     case 'day-result':
-      game.beginNextRound()
+      if (game.settlementWindow?.phase === 'day') {
+        if (game.settlementWindow.status === 'candidate-decision') game.continueSettlement()
+        else if (game.settlementWindow.status === 'awaiting-close') game.closeSettlementWindow()
+        else game.beginNextRound()
+      } else game.beginNextRound()
       break
     case 'game-over':
       await router.push('/dual/summary')
@@ -394,21 +728,33 @@ const canContinue = computed(() => {
   if (game.step === 'gold-babies') {
     return (
       selectedGoldBabySeats.value.length >= 1 &&
-      selectedGoldBabySeats.value.length <= game.config.rules.goldBabyLimit
+      selectedGoldBabySeats.value.length <= game.config.variants.goldBabyLimit
     )
   }
-  if (game.step === 'wolves') return !game.hasActiveWolf || selected.value.length === 1
+  if (game.step === 'wolves' || game.step === 'wolf-beauty-charm') return selected.value.length <= 1
+  if (['elder', 'hidden-wolf-action', 'crow', 'hidden-wolf-learn', 'death-shot'].includes(game.step)) {
+    return selected.value.length <= 1
+  }
   if (game.step === 'seer') return !game.isRoleActive('seer') || selected.value.length === 1
   if (['seer-result', 'witch-info'].includes(game.step)) {
     if (game.step === 'witch-info' && !game.isRoleActive('witch')) return true
     return viewedPrivateInfo.value
   }
   if (game.step === 'witch-save') return choice.value !== null
+  if (game.step === 'sequence-prince-decision' || game.step === 'idiot-reveal') {
+    return choice.value !== null
+  }
   if (game.step === 'witch-poison') {
     return choice.value === false || (choice.value === true && selected.value.length === 1)
   }
-  if (game.step === 'sheriff-election' || game.step === 'day-vote') {
+  if (
+    game.step === 'sheriff-election' ||
+    game.step === 'sheriff-transfer'
+  ) {
     return selected.value.length === 1
+  }
+  if (game.step === 'day-vote') {
+    return recordingTie.value ? selected.value.length >= 2 : selected.value.length === 1
   }
   return true
 })
@@ -417,8 +763,39 @@ const continueLabel = computed(() => {
   if (isRegisteringIdentity.value) return '确认身份，继续行动'
   if (game.step === 'night-intro') return '开始夜间流程'
   if (game.step === 'gold-babies') return '确认金宝宝，进入狼人环节'
-  if (game.step === 'wolves' && !game.hasActiveWolf) return '确认本夜空刀'
-  if (game.step === 'night-resolve') return '生成天亮结果'
+  if (game.step === 'wolves' && selected.value.length === 0) {
+    return game.hasActiveWolfTeam ? '确认主动空刀' : '确认无狼空刀'
+  }
+  if (game.step === 'death-shot' && selected.value.length === 0) return '放弃开枪'
+  if (game.step === 'day-vote' && recordingTie.value) {
+    return game.dayVoteTieCount === 1 ? '确认重投平票，本轮无人放逐' : '确认平票，进入 PK 重投'
+  }
+  if (game.step === 'wolf-beauty-charm' && selected.value.length === 0) return '确认本夜空魅'
+  if (game.step === 'elder' && selected.value.length === 0) return '确认本夜不禁言'
+  if (game.step === 'crow' && selected.value.length === 0) return '确认本夜不诅咒'
+  if (game.step === 'hidden-wolf-action' && selected.value.length === 0) return '确认隐狼空刀'
+  if (game.step === 'hidden-wolf-learn' && selected.value.length === 0) return '暂不学习'
+  if (game.step === 'sequence-prince-decision') return choice.value ? '发动并重新投票' : '保留放逐结果'
+  if (game.step === 'idiot-reveal') return choice.value ? '翻牌免疫放逐' : '不翻牌'
+  if (game.step === 'bomb-resolve') {
+    if (game.settlementWindow?.status === 'candidate-decision') return '不结束，继续结算'
+    return '完成炸弹结算'
+  }
+  if (game.step === 'dawn-shots') {
+    if (game.settlementWindow?.status === 'candidate-decision') return '不结束，继续结算'
+    return '完成天亮后开枪结算'
+  }
+  if (game.step === 'old-rogue-resolve') {
+    if (game.settlementWindow?.status === 'candidate-decision') return '不结束，继续结算'
+    if (game.settlementWindow?.effects.some((effect) => effect.id.includes(':old-rogue'))) return '关闭延迟死亡窗口'
+    return '发言结束，结算状态'
+  }
+  if (game.step === 'night-resolve') {
+    if (game.settlementWindow?.status === 'candidate-decision') return '不结束，继续结算'
+    if (game.settlementWindow?.status === 'awaiting-close') return '关闭结算窗口'
+    if (game.round === 1 && !game.sheriffElectionCompleted) return '进入警长竞选（暂不结算）'
+    return '继续统一结算'
+  }
   if (
     (game.step === 'seer' && !game.isRoleActive('seer')) ||
     (game.step === 'witch-info' && !game.isRoleActive('witch')) ||
@@ -426,7 +803,11 @@ const continueLabel = computed(() => {
     (game.step === 'elder' && !game.isRoleActive('elder'))
   )
     return '跳过未生效身份'
-  if (game.step === 'day-result') return '进入下一夜'
+  if (game.step === 'day-result') {
+    if (game.settlementWindow?.status === 'candidate-decision') return '不结束，继续结算'
+    if (game.settlementWindow?.status === 'awaiting-close') return '关闭白天结算窗口'
+    return '进入下一夜'
+  }
   if (game.step === 'game-over') return '查看完整复盘'
   return '确认并继续'
 })
@@ -435,44 +816,57 @@ const tableCenterLabel = computed(() => {
   if (registrationRole.value) return `登记${registrationRole.value.name}`
   if (game.step === 'wolves') return '狼人行动'
   if (game.step === 'seer') return '预言家查验'
+  if (game.step === 'wolf-beauty-charm') return '狼美人魅惑'
+  if (game.step === 'elder') return '禁言目标'
+  if (game.step === 'hidden-wolf-action') return '隐狼带刀'
+  if (game.step === 'crow') return '乌鸦诅咒'
+  if (game.step === 'hidden-wolf-learn') return '隐狼学习'
+  if (game.step === 'death-shot') return '开枪目标'
   if (game.step === 'witch-poison') return '毒药目标'
   if (game.step === 'sheriff-election') return '警长结果'
-  if (game.step === 'day-vote') return '白天放逐'
+  if (game.step === 'sheriff-transfer') return '移交警徽'
+  if (game.step === 'day-vote') return recordingTie.value ? '选择同票玩家' : '白天放逐'
   return '双身份圆桌'
 })
 
 const showRoundTable = computed(
   () =>
     isRegisteringIdentity.value ||
-    (game.step === 'wolves' && game.hasActiveWolf) ||
+    (game.step === 'wolves' && game.hasActiveWolfTeam) ||
+    (game.step === 'wolf-beauty-charm' && game.isRoleActive('wolf_beauty')) ||
     (game.step === 'seer' && game.isRoleActive('seer')) ||
+    (game.step === 'elder' && game.isRoleActive('elder')) ||
+    (game.step === 'hidden-wolf-action' && game.hiddenWolfCanCarry) ||
+    (game.step === 'crow' && game.isRoleActive('crow')) ||
+    (game.step === 'hidden-wolf-learn' && game.isRoleActive('hidden_wolf')) ||
+    game.step === 'death-shot' ||
     game.step === 'sheriff-election' ||
+    game.step === 'sheriff-transfer' ||
     game.step === 'day-vote',
 )
 
-const applyAdminChange = () => {
-  game.adminUpdateIdentity(adminSeat.value, adminSlot.value, adminRole.value, adminAlive.value)
-  notice.value = 'Super Admin 修正已写入事件记录。'
-}
 </script>
 
 <template>
   <div class="game-page" :class="{ 'game-page--night': game.isNight }">
     <div class="game-topline">
       <span class="demo-badge">
-        双身份演示 ·
+        双身份主持 ·
         {{
           game.identityConfirmed
             ? '身份已同步'
             : `身份 ${registeredIdentityCount}/${game.config.identityCount}`
         }}
       </span>
-      <SaveStatus />
+      <div class="game-topline-tools">
+        <SaveStatus />
+        <GodToolbox />
+      </div>
     </div>
 
     <AppProgress
       :value="stepProgress[game.step]"
-      :max="16"
+      :max="25"
       :label="game.isNight ? `第 ${game.round} 夜` : `第 ${game.round} 天`"
       compact
     />
@@ -498,13 +892,14 @@ const applyAdminChange = () => {
       <div class="control-heading">
         <strong>标记金宝宝玩家</strong>
         <span
-          >已选 {{ selectedGoldBabySeats.length }} / {{ game.config.rules.goldBabyLimit }} 人</span
+          >已选 {{ selectedGoldBabySeats.length }} /
+          {{ game.config.variants.goldBabyLimit }} 人</span
         >
       </div>
       <SeatGrid
         v-model="selectedGoldBabySeats"
         :seats="goldBabySeatViews"
-        :max="game.config.rules.goldBabyLimit"
+        :max="game.config.variants.goldBabyLimit"
         label="选择金宝宝玩家"
         layout="round-table"
         center-label="确认金宝宝"
@@ -519,23 +914,43 @@ const applyAdminChange = () => {
     >
       <div class="control-heading">
         <strong>{{
-          isRegisteringIdentity ? `登记${registrationRole?.name}身份牌` : '选择行动目标'
+          isRegisteringIdentity
+            ? `登记${registrationRole?.name}身份牌`
+            : recordingTie
+              ? '选择所有同票玩家'
+              : '选择行动目标'
         }}</strong>
         <span v-if="isRegisteringIdentity">
           已选 {{ selected.length }} / {{ registrationCount }} 张
         </span>
+        <span v-else-if="recordingTie">已选 {{ selected.length }} 名同票玩家</span>
         <span v-else>{{ selected.length ? `已选 ${selectedSeat()} 号` : '需要选择 1 人' }}</span>
       </div>
 
       <DualRoundTable
         v-model="selected"
         :mode="isRegisteringIdentity ? 'identity' : 'target'"
-        :max="isRegisteringIdentity ? registrationCount : 1"
+        :max="isRegisteringIdentity ? registrationCount : recordingTie ? game.config.participantCount : 1"
         :current-role="registrationRoleId"
+        :disabled-seats="unavailableTargetSeats"
         :label="isRegisteringIdentity ? `登记${registrationRole?.name}身份` : '选择行动目标'"
         :center-label="tableCenterLabel"
         described-by="dual-game-error"
       />
+
+      <div v-if="game.step === 'day-vote' && !recordingTie" class="choice-stack">
+        <div class="control-heading">
+          <strong>记录谁投给了放逐目标</strong>
+          <span>已选 {{ selectedVoterSeats.length }} 人</span>
+        </div>
+        <SeatGrid
+          v-model="selectedVoterSeats"
+          :seats="voterSeatViews"
+          :max="game.config.participantCount"
+          label="选择投给放逐目标的座位"
+          described-by="dual-game-error"
+        />
+      </div>
     </section>
 
     <IdentityReveal
@@ -548,11 +963,11 @@ const applyAdminChange = () => {
         <span>{{ activeIdentityLabel(game.selections.seerTarget) }}</span>
         <strong>{{ game.seerResult?.camp === 'wolf' ? '狼人' : '好人' }}</strong>
         <small
-          v-if="game.config.rules.seerRevealsRole && game.seerResult && game.seerResult.roleId"
+          v-if="game.config.variants.seerRevealsRole && game.seerResult && game.seerResult.roleId"
         >
           具体身份：{{ dualRoleById[game.seerResult.roleId].name }}
         </small>
-        <small v-else-if="game.config.rules.seerRevealsRole">
+        <small v-else-if="game.config.variants.seerRevealsRole">
           具体身份将在该角色睁眼登记后同步
         </small>
         <small v-else>只展示当前生效牌的阵营</small>
@@ -567,15 +982,46 @@ const applyAdminChange = () => {
     >
       <div class="private-result" data-sensitive="dual-wolf-target">
         <span>今晚狼刀目标</span>
-        <strong>{{ activeIdentityLabel(game.selections.wolfTarget) }}</strong>
+        <strong>{{
+          lockedIdentityLabel(game.selections.wolfTargetIdentityKey, game.selections.wolfTarget)
+        }}</strong>
         <small>只向当前生效的女巫示意</small>
       </div>
     </IdentityReveal>
 
+    <IdentityReveal
+      v-else-if="game.step === 'gravedigger' && game.round > 1 && game.isRoleActive('gravedigger')"
+      label="守墓人信息"
+      masked-title="上一张放逐牌的阵营已遮罩"
+      @reveal-change="viewedPrivateInfo = viewedPrivateInfo || $event"
+    >
+      <div class="private-result" data-sensitive="dual-gravedigger-result">
+        <span>{{
+          game.gravediggerResult
+            ? lockedIdentityLabel(game.gravediggerResult.identityKey, null)
+            : '上一个白天没有实际放逐身份'
+        }}</span>
+        <strong v-if="game.gravediggerResult">{{
+          game.gravediggerResult.camp === 'wolf' ? '狼人' : '好人'
+        }}</strong>
+        <small>只向当前生效的守墓人示意</small>
+      </div>
+    </IdentityReveal>
+
     <section v-else-if="game.step === 'witch-save'" class="choice-panel" aria-label="解药选择">
-      <button type="button" :class="{ active: choice === true }" @click="choice = true">
+      <button
+        type="button"
+        :class="{ active: choice === true }"
+        :disabled="!game.antidoteAvailable"
+        @click="choice = true"
+      >
         <span class="choice-mark">+</span
-        ><span><strong>使用解药</strong><small>救下当前生效牌</small></span>
+        ><span
+          ><strong>使用解药</strong
+          ><small>{{
+            game.antidoteAvailable ? '当前女巫身份剩余 1 瓶' : '当前女巫身份已无解药'
+          }}</small></span
+        >
       </button>
       <button type="button" :class="{ active: choice === false }" @click="choice = false">
         <span class="choice-mark">×</span
@@ -585,9 +1031,26 @@ const applyAdminChange = () => {
 
     <section v-else-if="game.step === 'witch-poison'" class="choice-stack" aria-label="毒药选择">
       <div class="choice-panel">
-        <button type="button" :class="{ active: choice === true }" @click="choice = true">
+        <button
+          type="button"
+          :class="{ active: choice === true }"
+          :disabled="
+            !game.poisonAvailable ||
+            (game.selections.witchSave === true && !game.config.variants.witchCanUseBothPotions)
+          "
+          @click="choice = true"
+        >
           <span class="choice-mark">!</span
-          ><span><strong>使用毒药</strong><small>还需选择目标</small></span>
+          ><span
+            ><strong>使用毒药</strong
+            ><small>{{
+              game.selections.witchSave === true && !game.config.variants.witchCanUseBothPotions
+                ? '本局禁止同夜双药'
+                : game.poisonAvailable
+                  ? '当前女巫身份剩余 1 瓶；还需选择目标'
+                  : '当前女巫身份已无毒药'
+            }}</small></span
+          >
         </button>
         <button
           type="button"
@@ -607,6 +1070,27 @@ const applyAdminChange = () => {
         center-label="毒药目标"
         described-by="dual-game-error"
       />
+    </section>
+
+    <section
+      v-else-if="game.step === 'sequence-prince-decision' || game.step === 'idiot-reveal'"
+      class="choice-panel"
+      :aria-label="game.step === 'sequence-prince-decision' ? '定序王子技能选择' : '白痴翻牌选择'"
+    >
+      <button type="button" :class="{ active: choice === true }" @click="choice = true">
+        <span class="choice-mark">✓</span>
+        <span>
+          <strong>{{ game.step === 'sequence-prince-decision' ? '发动技能' : '翻牌' }}</strong>
+          <small>{{ game.step === 'sequence-prince-decision' ? '撤销本次结果并重新投票' : '免疫放逐并失去投票权' }}</small>
+        </span>
+      </button>
+      <button type="button" :class="{ active: choice === false }" @click="choice = false">
+        <span class="choice-mark">×</span>
+        <span>
+          <strong>{{ game.step === 'sequence-prince-decision' ? '不发动' : '不翻牌' }}</strong>
+          <small>保留当前放逐结果</small>
+        </span>
+      </button>
     </section>
 
     <section v-else-if="identityBlocked" class="mock-warning" role="alert">
@@ -638,18 +1122,72 @@ const applyAdminChange = () => {
         <p>
           {{
             game.isRoleActive('elder')
-              ? '技能目标细则尚未定稿，本演示先记录身份并继续结算。'
+              ? '请在圆桌选择禁言目标，也可空选。'
               : '本夜跳过禁言长老技能。'
           }}
         </p>
       </div>
     </section>
 
-    <section v-else-if="game.step === 'night-resolve'" class="resolution-card">
-      <span class="resolution-icon" aria-hidden="true">✓</span>
+    <section
+      v-else-if="
+        ['wolf-beauty-charm', 'hidden-wolf-action', 'crow', 'gravedigger', 'hidden-wolf-learn'].includes(game.step)
+      "
+      class="resolution-card"
+    >
+      <span class="resolution-icon" aria-hidden="true">夜</span>
       <div>
-        <strong>夜间信息已收齐</strong>
-        <p>点击下方按钮按狼刀、毒药顺序更新上下牌状态。</p>
+        <strong>当前身份本夜无可执行目标</strong>
+        <p>保留完整主持词后，确认继续即可。</p>
+      </div>
+    </section>
+
+    <section
+      v-else-if="fixedPlaceholderStepLabels[game.step]"
+      class="resolution-card"
+      data-testid="dual-fixed-night-step"
+    >
+      <span class="resolution-icon" aria-hidden="true">{{
+        fixedPlaceholderStepLabels[game.step]?.slice(0, 1) ?? '夜'
+      }}</span>
+      <div>
+        <strong>{{ fixedPlaceholderStepLabels[game.step] }}主持步骤</strong>
+        <p>
+          {{
+            game.round === 1
+              ? '身份登记完成后保留正式夜序；未定技能细节暂不自动执行。'
+              : '主持词保持一致，不因身份是否仍生效而自动跳过。'
+          }}
+        </p>
+      </div>
+    </section>
+
+    <section v-else-if="game.step === 'night-resolve'" class="resolution-card">
+      <span class="resolution-icon" aria-hidden="true">{{
+        game.currentVictoryCandidate ? '!' : '✓'
+      }}</span>
+      <div>
+        <strong>{{ game.currentVictoryCandidate ? '候选胜负等待判断' : '夜间信息已收齐' }}</strong>
+        <p v-if="game.currentVictoryCandidate">{{ victoryCandidateReason }}</p>
+        <p v-else-if="game.settlementWindow?.status === 'awaiting-close'">
+          所有效果均已记录。窗口关闭前，待死亡身份的下牌仍不会启用。
+        </p>
+        <p v-else>点击下方按钮按狼刀、解药、毒药顺序执行锁定身份效果。</p>
+      </div>
+    </section>
+
+    <section
+      v-else-if="game.step === 'dawn-shots' || game.step === 'bomb-resolve' || game.step === 'old-rogue-resolve'"
+      class="resolution-card resolution-card--day"
+    >
+      <span class="resolution-icon" aria-hidden="true">{{
+        game.step === 'dawn-shots' ? '枪' : game.step === 'bomb-resolve' ? '炸' : '赖'
+      }}</span>
+      <div>
+        <strong>{{ game.currentVictoryCandidate ? '候选胜负等待判断' : '技能结算进行中' }}</strong>
+        <p v-if="game.currentVictoryCandidate">{{ victoryCandidateReason }}</p>
+        <p v-else-if="game.settlementWindow?.status === 'awaiting-close'">效果已结算，可以关闭窗口并继续白天流程。</p>
+        <p v-else>确认后按顺序处理技能效果。</p>
       </div>
     </section>
 
@@ -668,48 +1206,17 @@ const applyAdminChange = () => {
     </section>
 
     <section v-else-if="game.step === 'day-result'" class="resolution-card resolution-card--day">
-      <span class="resolution-icon" aria-hidden="true">{{ game.selections.exileTarget }}</span>
+      <span class="resolution-icon" aria-hidden="true">{{ game.dayVoteTieCount >= 2 ? '平' : game.selections.exileTarget }}</span>
       <div>
-        <strong>放逐结果已同步</strong>
-        <p>圆桌已加重显示接替生效的下牌。</p>
+        <strong>{{ game.currentVictoryCandidate ? '放逐产生候选胜负' : game.dayVoteTieCount >= 2 ? '重投平票，无人放逐' : '放逐结果已同步' }}</strong>
+        <p v-if="game.currentVictoryCandidate">{{ victoryCandidateReason }}</p>
+        <p v-else-if="game.dayVoteTieCount >= 2">本轮不产生放逐死亡，夜间流程将正常继续。</p>
+        <p v-else-if="game.settlementWindow?.status === 'awaiting-close'">
+          放逐身份处于待死亡状态；关闭白天窗口后才会启用下牌。
+        </p>
+        <p v-else>结算窗口已关闭，符合条件的下牌现已接替生效。</p>
       </div>
     </section>
-
-    <details class="dual-admin-panel">
-      <summary><strong>Super Admin 修正</strong><span>修改后自动写入复盘</span></summary>
-      <div class="dual-admin-fields">
-        <label
-          >座位<input
-            v-model.number="adminSeat"
-            type="number"
-            min="1"
-            :max="game.config.participantCount"
-        /></label>
-        <label
-          >牌位<select v-model="adminSlot" :disabled="adminSeat === 1">
-            <option v-if="adminSeat === 1" value="upper">上帝单牌</option>
-            <template v-else>
-              <option value="upper">上牌</option>
-              <option value="lower">下牌</option>
-            </template>
-          </select></label
-        >
-        <label
-          >身份<select v-model="adminRole">
-            <option v-for="roleId in dualRoleOrder" :key="roleId" :value="roleId">
-              {{ dualRoleById[roleId].name }}
-            </option>
-          </select></label
-        >
-        <label
-          >状态<select v-model="adminAlive">
-            <option :value="true">存活</option>
-            <option :value="false">死亡</option>
-          </select></label
-        >
-        <AppButton variant="danger" @click="applyAdminChange">应用并记录</AppButton>
-      </div>
-    </details>
 
     <p v-if="error" id="dual-game-error" class="form-error" role="alert">{{ error }}</p>
 
@@ -722,12 +1229,32 @@ const applyAdminChange = () => {
         >上一步</AppButton
       >
       <AppButton
-        v-if="game.step === 'sheriff-election'"
+        v-if="game.step === 'sheriff-election' || game.step === 'sheriff-transfer'"
         variant="secondary"
-        @click="game.confirmSheriff(null)"
-        >警徽流失</AppButton
+        @click="
+          game.step === 'sheriff-election'
+            ? game.confirmSheriff(null)
+            : game.confirmSheriffTransfer(null)
+        "
+        >{{ game.step === 'sheriff-election' ? '警徽流失' : '撕毁警徽' }}</AppButton
       >
-      <AppButton v-if="game.step === 'day-result'" variant="secondary" @click="finishAndReview"
+      <AppButton
+        v-if="game.step === 'day-vote'"
+        variant="secondary"
+        data-testid="dual-record-tie"
+        @click="toggleTieMode"
+      >{{ recordingTie ? '返回记录放逐' : '记录平票' }}</AppButton>
+      <AppButton
+        v-if="game.currentVictoryCandidate"
+        variant="danger"
+        data-testid="dual-judge-game-over"
+        @click="game.acceptCandidateVictory"
+        >判断游戏结束</AppButton
+      >
+      <AppButton
+        v-if="game.step === 'day-result' && game.settlementWindow?.status === 'closed'"
+        variant="secondary"
+        @click="finishAndReview"
         >结束并复盘</AppButton
       >
       <AppButton data-testid="dual-continue" :disabled="!canContinue" @click="continueStep">{{

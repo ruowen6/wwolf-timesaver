@@ -1578,6 +1578,12 @@ h3 {
   margin-bottom: var(--space-4);
 }
 
+.game-topline-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
 .game-page--night .demo-badge {
   border-color: #5f6299;
   color: #ecebff;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import { dualRoleById } from '@/presentation/dualCards'
 import type { DualIdentitySlot, DualRoleId } from '@/domain/dualGame'
 import { dualIdentityKey } from '@/domain/dualGame'
-import { dualRoleById } from '@/mocks/dualBoard'
 import { useDualGameStore } from '@/stores/dualGame'
 
 const props = withDefaults(
@@ -13,8 +13,9 @@ const props = withDefaults(
     max?: number
     currentRole?: DualRoleId | null
     describedBy?: string
+    disabledSeats?: number[]
   }>(),
-  { max: 1, currentRole: null, describedBy: undefined },
+  { max: 1, currentRole: null, describedBy: undefined, disabledSeats: () => [] },
 )
 
 const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>()
@@ -36,12 +37,22 @@ const displayedRole = (seat: number, slot: DualIdentitySlot) => {
     return dualRoleById[props.currentRole].name
   }
   const roleId = assignedRole(seat, slot)
+  if (roleId === 'hidden_wolf') {
+    const learnedRoleId = game.hiddenWolfLearnedRole(key)
+    if (learnedRoleId) {
+      return `隐狼（已学习${dualRoleById[learnedRoleId].name}身份）`
+    }
+  }
   if (roleId) return dualRoleById[roleId].name
   return '未知'
 }
 
 const isActive = (seat: number, slot: DualIdentitySlot) =>
   game.activeIdentityBySeat(seat)?.slot === slot
+const isPendingDeath = (seat: number, slot: DualIdentitySlot) =>
+  game.identityLifecycle(seat, slot) === 'pending-death'
+const isSheriffIdentity = (seat: number, slot: DualIdentitySlot) =>
+  game.sheriffIdentityKey === dualIdentityKey(seat, slot)
 const isPendingIdentity = (seat: number, slot: DualIdentitySlot) =>
   !game.identityConfirmed &&
   ((slot === 'god' && seat === 1 && !game.moderatorRole) ||
@@ -50,6 +61,7 @@ const isEffective = (seat: number, slot: DualIdentitySlot) =>
   isActive(seat, slot) || isPendingIdentity(seat, slot)
 
 const isDisabled = (seat: number, slot: DualIdentitySlot) => {
+  if (props.disabledSeats.includes(seat)) return true
   if (props.mode === 'target') return !isEffective(seat, slot)
   const roleId = assignedRole(seat, slot)
   return Boolean(roleId && roleId !== props.currentRole)
@@ -59,8 +71,10 @@ const ariaLabel = (seat: number, slot: DualIdentitySlot) => {
   const slotLabel = slot === 'god' ? '上帝牌' : slot === 'upper' ? '上牌' : '下牌'
   const pieces = [`${seat}号${slotLabel}`, displayedRole(seat, slot)]
   if (game.isIdentityDead(seat, slot)) pieces.push('已死亡')
+  else if (isPendingDeath(seat, slot)) pieces.push('待结算死亡')
   else if (isEffective(seat, slot)) pieces.push('当前生效')
   else if (assignedRole(seat, slot)) pieces.push('尚未启用')
+  if (isSheriffIdentity(seat, slot)) pieces.push('当前警长')
   if (isSelected(dualIdentityKey(seat, slot))) pieces.push('已选择')
   return pieces.join('，')
 }
@@ -124,7 +138,9 @@ const toggle = (seat: number, slot: DualIdentitySlot) => {
           :class="{
             'dual-god-seat-button--selected': isSelected(dualIdentityKey(1, 'god')),
             'dual-god-seat-button--active': isEffective(1, 'god'),
+            'dual-god-seat-button--pending': isPendingDeath(1, 'god'),
             'dual-god-seat-button--dead': game.isIdentityDead(1, 'god'),
+            'dual-god-seat-button--sheriff': isSheriffIdentity(1, 'god'),
           }"
           :disabled="isDisabled(1, 'god')"
           :aria-pressed="isSelected(dualIdentityKey(1, 'god'))"
@@ -136,6 +152,13 @@ const toggle = (seat: number, slot: DualIdentitySlot) => {
         >
           <span class="dual-god-number">1</span>
           <span class="dual-god-caption">上帝 · {{ displayedRole(1, 'god') }}</span>
+          <span
+            v-if="isSheriffIdentity(1, 'god')"
+            class="dual-sheriff-badge"
+            data-testid="dual-sheriff-badge"
+            title="当前警长"
+            aria-hidden="true"
+          >★</span>
           <span
             v-if="isSelected(dualIdentityKey(1, 'god'))"
             class="dual-seat-check"
@@ -155,9 +178,11 @@ const toggle = (seat: number, slot: DualIdentitySlot) => {
               :class="{
                 'dual-round-half--selected': isSelected(dualIdentityKey(seat, slot)),
                 'dual-round-half--active': isEffective(seat, slot),
+                'dual-round-half--pending': isPendingDeath(seat, slot),
                 'dual-round-half--dead': game.isIdentityDead(seat, slot),
                 'dual-round-half--assigned': assignedRole(seat, slot),
                 'dual-round-half--god': slot === 'god',
+                'dual-round-half--sheriff': isSheriffIdentity(seat, slot),
               }"
               :disabled="isDisabled(seat, slot)"
               :aria-pressed="isSelected(dualIdentityKey(seat, slot))"
@@ -169,6 +194,13 @@ const toggle = (seat: number, slot: DualIdentitySlot) => {
             >
               <small>{{ slot === 'upper' ? '上' : '下' }}</small>
               <strong>{{ displayedRole(seat, slot) }}</strong>
+              <span
+                v-if="isSheriffIdentity(seat, slot)"
+                class="dual-sheriff-badge"
+                data-testid="dual-sheriff-badge"
+                title="当前警长"
+                aria-hidden="true"
+              >★</span>
               <span
                 v-if="isSelected(dualIdentityKey(seat, slot))"
                 class="dual-half-check"

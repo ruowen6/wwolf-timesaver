@@ -4,29 +4,47 @@ import { useRouter } from 'vue-router'
 import ActionConfirmDialog from '@/components/common/ActionConfirmDialog.vue'
 import AppButton from '@/components/common/AppButton.vue'
 import DualRoleLibraryCard from '@/components/dual/DualRoleLibraryCard.vue'
-import type { DualGameConfig, DualRoleId, DualRules } from '@/domain/dualGame'
-import { participantIdentityCount, participantSeatCount } from '@/domain/dualGame'
-import { defaultDualConfig, dualRoleById, dualRoleGroups } from '@/mocks/dualBoard'
+import { firstDualBoardPreset } from '@/domain/dualBoardPresets'
+import type { DualGameConfig, DualMatchVariantDraft, DualRoleId } from '@/domain/dualGame'
+import {
+  confirmMatchVariants,
+  participantIdentityCount,
+  participantSeatCount,
+} from '@/domain/dualGame'
+import { defaultDualConfig } from '@/mocks/dualBoard'
+import { localeMessages } from '@/i18n'
+import { dualRoleById, dualRoleGroups } from '@/presentation/dualCards'
 import { useDualGameStore } from '@/stores/dualGame'
 
 const router = useRouter()
 const game = useDualGameStore()
-const participantCount = ref(game.config.participantCount)
-const roleCounts = reactive<Record<DualRoleId, number>>({ ...game.config.roleCounts })
-const rules = reactive<DualRules>({
-  ...game.config.rules,
-  rolePriority: [...game.config.rules.rolePriority],
+const ui = localeMessages['zh-CN'].ui
+const participantCount = ref(7)
+const roleCounts = reactive<Record<DualRoleId, number>>({
+  ...firstDualBoardPreset.cardCounts,
+})
+const rules = reactive<DualMatchVariantDraft>({
+  ...game.config.variants,
+  rolePriority: [...game.config.variants.rolePriority],
+  bombDeathAllowsShot: null,
 })
 const showConfirm = ref(false)
-const participantOptions = Array.from({ length: 10 }, (_, index) => index + 6)
+const participantOptions = [7]
 const roleLimits: Record<DualRoleId, number> = {
   wolf: 15,
   wolf_beauty: 3,
   wolf_king: 3,
+  hidden_wolf: 1,
   seer: 1,
   witch: 1,
   hunter: 1,
   elder: 3,
+  crow: 1,
+  gravedigger: 1,
+  sequence_prince: 1,
+  bomb: 1,
+  idiot: 1,
+  old_rogue: 1,
   villager: 29,
 }
 
@@ -35,9 +53,15 @@ const seatCount = computed(() => participantSeatCount(participantCount.value))
 const roleTotal = computed(() =>
   Object.values(roleCounts).reduce((total, count) => total + count, 0),
 )
-const wolfTotal = computed(() => roleCounts.wolf + roleCounts.wolf_beauty + roleCounts.wolf_king)
+const wolfTotal = computed(
+  () => roleCounts.wolf + roleCounts.wolf_beauty + roleCounts.wolf_king + roleCounts.hidden_wolf,
+)
 const godTotal = computed(() => roleCounts.seer + roleCounts.witch + roleCounts.hunter)
-const civilianTotal = computed(() => roleCounts.elder + roleCounts.villager)
+const civilianTotal = computed(() =>
+  ['elder', 'crow', 'gravedigger', 'sequence_prince', 'bomb', 'idiot', 'old_rogue', 'villager']
+    .map((roleId) => roleCounts[roleId as DualRoleId])
+    .reduce((total, count) => total + count, 0),
+)
 const configurationErrors = computed(() => {
   const errors: string[] = []
   if (roleTotal.value !== identityCount.value) {
@@ -50,6 +74,7 @@ const configurationErrors = computed(() => {
   }
   if (!wolfTotal.value) errors.push('至少需要 1 张狼人阵营身份')
   if (rules.goldBabyLimit < 1) errors.push('金宝宝上限不能小于 1')
+  if (rules.bombDeathAllowsShot === null) errors.push(ui.bombShotRuleRequired)
   return errors
 })
 const canConfirm = computed(() => configurationErrors.value.length === 0)
@@ -71,7 +96,10 @@ const groupCount = (roleIds: DualRoleId[]) =>
   roleIds.reduce((total, roleId) => total + roleCounts[roleId], 0)
 
 const setBoolean = (
-  key: keyof Omit<DualRules, 'goldBabyLimit' | 'rolePriority'>,
+  key: keyof Omit<
+    DualMatchVariantDraft,
+    'goldBabyLimit' | 'rolePriority' | 'bombDeathAllowsShot'
+  >,
   value: boolean,
 ) => {
   rules[key] = value
@@ -89,11 +117,14 @@ const movePriority = (roleId: DualRoleId, direction: -1 | 1) => {
 const confirmSetup = async () => {
   if (!canConfirm.value) return
   const config: DualGameConfig = {
+    schemaVersion: 1,
+    rulesetId: 'dual-first-13',
+    boardPresetId: firstDualBoardPreset.id,
     participantCount: participantCount.value,
     seatCount: seatCount.value,
     identityCount: identityCount.value,
-    roleCounts: { ...roleCounts },
-    rules: { ...rules, rolePriority: [...rules.rolePriority] },
+    cardCounts: { ...roleCounts },
+    variants: confirmMatchVariants({ ...rules, rolePriority: [...rules.rolePriority] }),
   }
   game.configure(config)
   showConfirm.value = false
@@ -106,14 +137,14 @@ const confirmSetup = async () => {
     <header class="page-heading">
       <span class="section-kicker">双身份 · 第 1 步</span>
       <h1>先把今晚的板子配好</h1>
-      <p>选择参与人数，再配置双身份牌池；角色第一次睁眼时同步登记上下牌。</p>
+      <p>第一期使用固定 7 人、13 张身份牌板子；角色第一次睁眼时同步登记上下牌。</p>
     </header>
 
     <section class="board-feature board-builder" aria-labelledby="dual-board-title">
       <div class="board-feature__top">
         <div>
-          <span class="demo-badge">双身份演示板</span>
-          <h2 id="dual-board-title">参与人数</h2>
+          <span class="demo-badge">{{ ui.boardPresetFirst13Name }}</span>
+          <h2 id="dual-board-title">固定 7 人板</h2>
           <p>1号固定为上帝并持一张牌；2号起的玩家各有上牌和下牌。</p>
         </div>
         <div class="player-count" aria-live="polite">
@@ -145,6 +176,7 @@ const confirmSetup = async () => {
               min="6"
               max="15"
               :value="participantCount"
+              disabled
               aria-label="直接输入双身份参与人数"
               @change="setParticipantCount(Number(($event.target as HTMLInputElement).value))"
             />
@@ -177,7 +209,7 @@ const confirmSetup = async () => {
       <div class="role-library-heading">
         <div>
           <span class="section-kicker">角色库</span>
-          <h2>按阵营选择身份牌</h2>
+          <h2>正式固定牌池</h2>
         </div>
         <small>上下牌与上帝牌合计 {{ identityCount }} 张</small>
       </div>
@@ -226,10 +258,10 @@ const confirmSetup = async () => {
           <span class="section-kicker">本局偏好</span>
           <h2 id="dual-rules-title">按角色设置地方规则</h2>
         </div>
-        <span class="prototype-label">双身份 Mock</span>
+        <span class="prototype-label">双身份规则引擎</span>
       </div>
       <p class="rules-disclaimer">
-        保持与单身份配置相同的操作结构；尚未定稿的技能只记录身份，不自动结算。
+        已接入固定牌池的夜间目标、状态、死亡技能与资源结算；未在规则文件明确的地方采用界面中标注的最小默认规则。
       </p>
 
       <div class="rule-clusters">
@@ -270,7 +302,7 @@ const confirmSetup = async () => {
           <summary>
             <span class="rule-role-mark">验</span>
             <span><strong>预言家与女巫</strong><small>信息与自救规则</small></span>
-            <b>3 项</b>
+            <b>4 项</b>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5" /></svg>
           </summary>
           <div class="rule-list">
@@ -337,6 +369,27 @@ const confirmSetup = async () => {
                 </button>
               </div>
             </div>
+            <div class="rule-row">
+              <div>
+                <strong>女巫同夜双药</strong><small>同一张女巫身份能否在同夜使用解药和毒药</small>
+              </div>
+              <div class="segment-control" role="group" aria-label="双身份女巫同夜双药">
+                <button
+                  type="button"
+                  :class="{ active: rules.witchCanUseBothPotions }"
+                  @click="setBoolean('witchCanUseBothPotions', true)"
+                >
+                  允许
+                </button>
+                <button
+                  type="button"
+                  :class="{ active: !rules.witchCanUseBothPotions }"
+                  @click="setBoolean('witchCanUseBothPotions', false)"
+                >
+                  禁止
+                </button>
+              </div>
+            </div>
           </div>
         </details>
 
@@ -344,7 +397,7 @@ const confirmSetup = async () => {
           <summary>
             <span class="rule-role-mark rule-role-mark--global">双</span>
             <span><strong>双身份全局</strong><small>金宝宝与身份放置</small></span>
-            <b>2 项</b>
+            <b>3 项</b>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5" /></svg>
           </summary>
           <div class="rule-list">
@@ -380,6 +433,32 @@ const confirmSetup = async () => {
                   @click="setBoolean('rolePriorityEnabled', false)"
                 >
                   关闭
+                </button>
+              </div>
+            </div>
+            <div class="rule-row">
+              <div>
+                <strong>{{ ui.bombShotRuleTitle }}</strong
+                ><small>{{ ui.bombShotRuleDescription }}</small>
+              </div>
+              <div
+                class="segment-control"
+                role="group"
+                :aria-label="ui.bombShotRuleAria"
+              >
+                <button
+                  type="button"
+                  :class="{ active: rules.bombDeathAllowsShot === true }"
+                  @click="rules.bombDeathAllowsShot = true"
+                >
+                  {{ ui.allow }}
+                </button>
+                <button
+                  type="button"
+                  :class="{ active: rules.bombDeathAllowsShot === false }"
+                  @click="rules.bombDeathAllowsShot = false"
+                >
+                  {{ ui.forbid }}
                 </button>
               </div>
             </div>
@@ -429,15 +508,15 @@ const confirmSetup = async () => {
         :disabled="!canConfirm"
         aria-describedby="dual-config-validation"
         @click="showConfirm = true"
-        >确认配置</AppButton
+        >开始游戏</AppButton
       >
     </div>
 
     <ActionConfirmDialog
       :open="showConfirm"
-      title="用这套双身份配置进入第一夜吗？"
+      title="开始这局双身份游戏吗？"
       :description="`${participantCount} 个座位：1号上帝、${seatCount} 个双牌玩家，共${identityCount}张身份牌。角色第一次睁眼时直接登记牌位并继续行动。`"
-      confirm-label="进入第一夜"
+      confirm-label="开始游戏"
       @cancel="showConfirm = false"
       @confirm="confirmSetup"
     />

@@ -2,8 +2,10 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import AppButton from '@/components/common/AppButton.vue'
-import type { DualGameEvent, DualIdentitySlot } from '@/domain/dualGame'
-import { dualRoleById } from '@/mocks/dualBoard'
+import type { DualIdentitySlot } from '@/domain/dualGame'
+import type { DualGameEvent } from '@/domain/dualEvents'
+import { renderGameEvent, renderGameResultReason } from '@/i18n'
+import { dualRoleById } from '@/presentation/dualCards'
 import { useDualGameStore } from '@/stores/dualGame'
 import { useGameStore } from '@/stores/game'
 
@@ -41,35 +43,11 @@ const identityLabel = (key: string) => {
   return `${seat}号${slotLabel}${roleId ? dualRoleById[roleId].name : '未登记身份'}`
 }
 
-const eventActors = (event: DualGameEvent) => {
-  return (event.actorIdentityKeys ?? []).map(identityLabel).join('、')
-}
-
-const eventTargets = (event: DualGameEvent) =>
-  (event.targetIdentityKeys ?? []).map(identityLabel).join('、')
-
-const reviewDetail = (event: DualGameEvent) => {
-  const actors = eventActors(event)
-  const targets = eventTargets(event)
-  if (event.kind === 'wolf-target' && targets) return `${actors || '狼人'}选择击杀${targets}。`
-  if (event.kind === 'seer-check' && targets) {
-    return `${actors || '预言家'}查验了${targets}，结果为${event.outcome}。`
-  }
-  if (event.kind === 'witch-save') {
-    return event.outcome === '使用解药' && targets
-      ? `${actors || '女巫'}对${targets}使用了解药。`
-      : `${actors || '女巫'}没有使用解药。`
-  }
-  if (event.kind === 'witch-poison') {
-    return event.outcome === '使用毒药' && targets
-      ? `${actors || '女巫'}对${targets}使用了毒药。`
-      : `${actors || '女巫'}没有使用毒药。`
-  }
-  if (event.kind === 'night-resolve' && targets) return `${targets}${event.outcome ?? '死亡'}。`
-  if (event.kind === 'sheriff' && targets) return `${targets}获得警徽。`
-  if (event.kind === 'exile' && targets) return `${targets}${event.outcome ?? '被放逐'}。`
-  return event.detail
-}
+const renderedEvent = (event: DualGameEvent) =>
+  renderGameEvent(event, 'zh-CN', {
+    identityLabel,
+    formatList: (items) => items.join('、'),
+  })
 
 const downloadJson = () => {
   const data = JSON.stringify(
@@ -80,6 +58,7 @@ const downloadJson = () => {
       moderatorRole: game.moderatorRole,
       goldBabyMarkers: game.goldBabyMarkers,
       deadIdentityKeys: game.deadIdentityKeys,
+      settlementWindow: game.settlementWindow,
       result: game.result,
     },
     null,
@@ -123,7 +102,7 @@ const home = async () => {
       <section class="winner-panel">
         <span>本局结果</span>
         <strong>{{ winnerLabel }}</strong>
-        <p>{{ result.reason }}</p>
+        <p>{{ renderGameResultReason(result.reason, 'zh-CN') }}</p>
         <div>
           <span>游戏轮数</span><b>{{ result.rounds }} 轮</b>
         </div>
@@ -169,8 +148,11 @@ const home = async () => {
           <li v-for="(event, index) in result.events" :key="event.id">
             <span>{{ index + 1 }}</span>
             <div>
-              <strong>{{ event.label }}</strong>
-              <p>{{ reviewDetail(event) }}</p>
+              <strong
+                >{{ renderedEvent(event).title
+                }}<em v-if="event.type === 'victory-candidate'">【决胜点】</em></strong
+              >
+              <p>{{ renderedEvent(event).detail }}</p>
             </div>
           </li>
         </ol>
