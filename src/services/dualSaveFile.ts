@@ -1,5 +1,5 @@
 import { dualCardIds, dualGameSteps } from '@/domain/dualGame'
-import type { DualGameResult } from '@/domain/dualGame'
+import type { DualGameResult, DualMatchVariants } from '@/domain/dualGame'
 import type { DualGameEvent } from '@/domain/dualEvents'
 import { createSheriffElection } from '@/domain/dualSheriffElection'
 import type { DualSheriffElectionStage } from '@/domain/dualSheriffElection'
@@ -8,7 +8,7 @@ import type { DualGameState, DualSnapshot } from '@/stores/dualGame'
 
 export const dualSaveKey = 'wwolf-timesaver:dual-game'
 /** Raise this whenever saved games of the previous shape can no longer be resumed correctly. */
-export const dualSaveVersion = 2
+export const dualSaveVersion = 3
 /** Undo steps kept when the browser refuses to store the full history. */
 const trimmedHistoryLength = 20
 
@@ -128,6 +128,11 @@ const settlementWindowLists = [
   'closedIdentityKeys',
 ]
 
+const isSettlementWindow = (value: unknown) =>
+  isRecord(value) &&
+  typeof value.id === 'string' &&
+  settlementWindowLists.every((key) => Array.isArray(value[key]))
+
 const requireSnapshot = (template: DualSnapshot, value: unknown, participantCount: number) => {
   const snapshot = requireShape(template, value)
   requireValid(steps.has(snapshot.step))
@@ -149,11 +154,17 @@ const requireSnapshot = (template: DualSnapshot, value: unknown, participantCoun
     requireValid((snapshot[key] as unknown[]).every(isIdentityKey))
   }
   const window = snapshot.settlementWindow
+  requireValid(window === null || isSettlementWindow(window))
   requireValid(
-    window === null ||
-      (isRecord(window) &&
-        typeof window.id === 'string' &&
-        settlementWindowLists.every((key) => Array.isArray(window[key]))),
+    (snapshot.suspendedNights as unknown[]).every(
+      (night) =>
+        isRecord(night) && typeof night.round === 'number' && isSettlementWindow(night.window),
+    ),
+  )
+  const hint = snapshot.knifeHint
+  requireValid(
+    hint === null ||
+      (isRecord(hint) && typeof hint.seat === 'number' && typeof hint.round === 'number'),
   )
   const vote = snapshot.dayVoteRecord
   requireValid(vote === null || (isRecord(vote) && Array.isArray(vote.totals)))
@@ -166,20 +177,34 @@ const requireSnapshot = (template: DualSnapshot, value: unknown, participantCoun
   requireValid(result === null || (isRecord(result) && isRecord(result.reason)))
 }
 
+/** The saved state itself and every undo step in it. */
+const savedSnapshots = (state: UnknownRecord) =>
+  [state, ...(Array.isArray(state.history) ? (state.history as unknown[]) : [])].filter(isRecord)
+
+const addVariants = (state: UnknownRecord, added: Partial<DualMatchVariants>) => {
+  if (isRecord(state.config) && isRecord(state.config.variants)) {
+    Object.assign(state.config.variants, added)
+  }
+}
+
 /**
  * Version 1 only recorded who became sheriff. A match saved during that step starts the new
  * election from the sign-up; one that was already past it keeps its sheriff.
  */
-const upgradeFromVersion1 = (state: unknown, template: DualGameState) => {
-  if (!isRecord(state)) return
-  const snapshots = [state, ...(Array.isArray(state.history) ? (state.history as unknown[]) : [])]
-  for (const snapshot of snapshots) {
-    if (isRecord(snapshot)) snapshot.sheriffElection = createSheriffElection()
-  }
-  const variants = isRecord(state.config) ? state.config.variants : null
-  if (!isRecord(variants)) return
+const upgradeFromVersion1 = (state: UnknownRecord, template: DualGameState) => {
+  for (const snapshot of savedSnapshots(state)) snapshot.sheriffElection = createSheriffElection()
   const { sheriffElection, sheriffSpeechesWhenAllRun } = template.config.variants
-  Object.assign(variants, { sheriffElection, sheriffSpeechesWhenAllRun })
+  addVariants(state, { sheriffElection, sheriffSpeechesWhenAllRun })
+}
+
+/** Version 2 had no self-explosions, so nothing can be waiting for one. */
+const upgradeFromVersion2 = (state: UnknownRecord, template: DualGameState) => {
+  for (const snapshot of savedSnapshots(state)) {
+    Object.assign(snapshot, { suspendedNights: [], knifeHint: null, carriedSilencedSeats: [] })
+    if (isRecord(snapshot.sheriffElection)) snapshot.sheriffElection.explodedSeats = []
+  }
+  const { laterNightPoisonAllowsShot, silenceCarriesOver } = template.config.variants
+  addVariants(state, { laterNightPoisonAllowsShot, silenceCarriesOver })
 }
 
 /** Reads a saved game. `template` is a fresh initial state that defines the expected shape. */
@@ -187,8 +212,11 @@ export const parseDualSave = (json: string, template: DualGameState): DualSaveRe
   try {
     const file: unknown = JSON.parse(json)
     if (!isRecord(file) || typeof file.version !== 'number') return { status: 'damaged' }
-    if (file.version === 1) upgradeFromVersion1(file.state, template)
-    else if (file.version !== dualSaveVersion) return { status: 'incompatible' }
+    if (file.version < 1 || file.version > dualSaveVersion) return { status: 'incompatible' }
+    if (isRecord(file.state)) {
+      if (file.version < 2) upgradeFromVersion1(file.state, template)
+      if (file.version < 3) upgradeFromVersion2(file.state, template)
+    }
     requireValid(typeof file.savedAt === 'string' && Array.isArray(file.events))
     const events = file.events as DualGameEvent[]
     requireValid(

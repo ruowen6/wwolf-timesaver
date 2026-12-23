@@ -31,11 +31,18 @@ export interface DualEffectIntent {
   status: DualEffectStatus
   deathGroupId: string | null
   preventedByEffectId: string | null
+  /** The night this effect belongs to; only set when several nights are settled together. */
+  night?: number
 }
 
 export interface PendingIdentityDeath {
   identityKey: string
+  /** What killed the card on the night it died. */
   causes: DualDeathCause[]
+  /** The night the card died; only set when several nights are settled together. */
+  night?: number
+  /** What hit the same card again on another night, before its death had been settled. */
+  otherNightCauses?: DualDeathCause[]
   firstDeathOrder: number
   deathGroupId: string
   sourceEffectIds: string[]
@@ -69,6 +76,14 @@ export interface SettlementWindow {
   victoryCandidates: DualVictoryCandidate[]
   committedIdentityKeys: string[]
   closedIdentityKeys: string[]
+  /** The nights settled together in this window, when a self-explosion delayed earlier ones. */
+  nights?: number[]
+}
+
+/** A night whose effects are recorded but not settled yet. */
+export interface SuspendedNight {
+  round: number
+  window: SettlementWindow
 }
 
 export interface DualVictoryCandidateDraft {
@@ -109,6 +124,7 @@ export const cloneSettlementWindow = (window: SettlementWindow): SettlementWindo
   pendingDeaths: window.pendingDeaths.map((death) => ({
     ...death,
     causes: [...death.causes],
+    ...(death.otherNightCauses ? { otherNightCauses: [...death.otherNightCauses] } : {}),
     sourceEffectIds: [...death.sourceEffectIds],
   })),
   deathGroups: window.deathGroups.map((group) => ({
@@ -122,6 +138,7 @@ export const cloneSettlementWindow = (window: SettlementWindow): SettlementWindo
   })),
   committedIdentityKeys: [...window.committedIdentityKeys],
   closedIdentityKeys: [...window.closedIdentityKeys],
+  ...(window.nights ? { nights: [...window.nights] } : {}),
 })
 
 export const createSettlementWindow = (
@@ -172,6 +189,40 @@ export const preventSettlementEffect = (
   const effect = next.effects.find((item) => item.id === effectId && item.status === 'queued')
   if (effect) effect.preventedByEffectId = preventedByEffectId
   return next
+}
+
+const deadTargetMarker = 'already-dead:'
+
+/** Whether an effect came to nothing because its card had already died, e.g. by self-exploding. */
+export const effectHitDeadCard = (effect: DualEffectIntent) =>
+  effect.preventedByEffectId?.startsWith(deadTargetMarker) ?? false
+
+/**
+ * Joins the nights a self-explosion left unsettled with the latest one. Their effects run in the
+ * order of the nights, so a card hit on several of them dies once, on the first.
+ */
+export const mergeSuspendedNights = (
+  suspended: SuspendedNight[],
+  latest: SuspendedNight,
+  deadIdentityKeys: string[],
+): SettlementWindow => {
+  const nights = [...suspended, latest]
+  const effects = nights.flatMap(({ round, window }) =>
+    cloneSettlementWindow(window).effects.map((effect) => ({ ...effect, night: round })),
+  )
+  return {
+    ...cloneSettlementWindow(latest.window),
+    nights: nights.map(({ round }) => round),
+    effects: effects.map((effect, index) => {
+      const deadTarget = effect.targetIdentityKeys.find((key) => deadIdentityKeys.includes(key))
+      return {
+        ...effect,
+        order: index + 1,
+        preventedByEffectId:
+          effect.preventedByEffectId ?? (deadTarget ? `${deadTargetMarker}${deadTarget}` : null),
+      }
+    }),
+  }
 }
 
 export const queueFollowUpSettlementEffect = (
@@ -232,7 +283,9 @@ export const resolveNextSettlementEffect = (
   for (const identityKey of effect.targetIdentityKeys) {
     const existing = next.pendingDeaths.find((death) => death.identityKey === identityKey)
     if (existing) {
-      if (!existing.causes.includes(cause)) existing.causes.push(cause)
+      const causes =
+        existing.night === effect.night ? existing.causes : (existing.otherNightCauses ??= [])
+      if (!causes.includes(cause)) causes.push(cause)
       if (!existing.sourceEffectIds.includes(effect.id)) existing.sourceEffectIds.push(effect.id)
       continue
     }
@@ -241,6 +294,7 @@ export const resolveNextSettlementEffect = (
     next.pendingDeaths.push({
       identityKey,
       causes: [cause],
+      ...(effect.night === undefined ? {} : { night: effect.night }),
       firstDeathOrder: effect.order,
       deathGroupId: effect.deathGroupId!,
       sourceEffectIds: [effect.id],

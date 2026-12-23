@@ -94,6 +94,8 @@ describe('双身份本地化与结构化存档', () => {
         bombDeathAllowsSkills: null,
         sheriffElection: true,
         sheriffSpeechesWhenAllRun: true,
+        laterNightPoisonAllowsShot: false,
+        silenceCarriesOver: true,
       }),
     ).toThrow(/bombDeathAllowsSkills/)
   })

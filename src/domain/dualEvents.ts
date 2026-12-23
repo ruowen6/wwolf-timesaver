@@ -115,7 +115,10 @@ export interface DualGameEventPayloadMap {
   }
   'settlement-effect-resolved': {
     effectType: 'wolf-attack' | 'poison' | 'exile' | 'shot' | 'bomb' | 'charm'
-    status: 'prevented' | 'pending-death' | 'additional-cause'
+    /** `dying-earlier`: the card already dies on an earlier night. `no-effect`: it was dead. */
+    status: 'prevented' | 'pending-death' | 'additional-cause' | 'dying-earlier' | 'no-effect'
+    /** The night of this effect, when several nights were settled together. */
+    night?: number
     targetIdentityIds: string[]
     transitionedIdentityIds: string[]
     effectId: string
@@ -165,7 +168,12 @@ export interface DualGameEventPayloadMap {
     settlementWindowId: string
     resourceConsumptions: DualEventResourceConsumption[]
   }
-  'dawn-announced': { deadIdentityIds: string[] }
+  'dawn-announced': {
+    deadIdentityIds: string[]
+    /** Set when several nights are announced on one morning, each with an event of its own. */
+    night?: number
+    lastWords?: boolean
+  }
   'day-vote-recorded': DualVoteRecord
   'exile-targeted': {
     targetIdentityId: string
@@ -200,6 +208,21 @@ export interface DualGameEventPayloadMap {
     voterSeats: number[]
     effectId: string
     settlementWindowId: string
+  }
+  'self-exploded': {
+    actorIdentityId: string
+    during: 'sheriff-election' | 'day-speech'
+    /** The seat the exploding wolf suggests as tonight's target; null when it names nobody. */
+    knifeHintSeat: number | null
+  }
+  'silence-carried-over': {
+    seats: number[]
+    appliesOnRound: number
+  }
+  'old-rogue-postponed': {
+    actorIdentityId: string
+    cause: 'poison' | 'shot'
+    diesAfterSpeechOnRound: number
   }
   'old-rogue-delayed': {
     actorIdentityId: string

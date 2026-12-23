@@ -20,6 +20,7 @@ import type {
 } from '@/domain/dualGame'
 import { dualIdentityKey } from '@/domain/dualGame'
 import {
+  cardCanSelfExplode,
   cardHasDeathSkill,
   dualRoleById,
   dualRoleOrder,
@@ -40,11 +41,13 @@ import type {
   DualEffectIntent,
   DualVictoryCandidate,
   SettlementWindow,
+  SuspendedNight,
 } from '@/domain/dualSettlement'
 import { firstDualBoardNightOrder, wolfBeautyNightStep } from '@/domain/dualNightOrder'
 import { canTriggerShotSkill } from '@/domain/dualDeathSkills'
 import {
   createSheriffElection,
+  explosionsThatSwallowBadge,
   outcomeOfVote,
   outcomeWithoutVote,
   type DualSheriffElection,
@@ -64,6 +67,8 @@ import {
   continueSettlementAfterCandidate,
   createSettlementWindow,
   currentVictoryCandidate,
+  effectHitDeadCard,
+  mergeSuspendedNights,
   preventSettlementEffect,
   queueFollowUpSettlementEffect,
   queueSettlementEffect,
@@ -91,6 +96,8 @@ export interface DualSnapshot {
   elderLastTargetByIdentity: Record<string, number>
   silencedSeat: number | null
   silencedRound: number | null
+  /** Silences from earlier nights whose day was cut short during the sheriff election. */
+  carriedSilencedSeats: number[]
   crowLastTargetByIdentity: Record<string, number>
   crowMarkedSeat: number | null
   crowMarkedRound: number | null
@@ -114,6 +121,10 @@ export interface DualSnapshot {
   delayedOldRogueDeaths: DelayedOldRogueDeath[]
   settlementReturnStep: DualGameStep | null
   settlementWindow: SettlementWindow | null
+  /** Nights that cannot be settled yet because the sheriff election was interrupted. */
+  suspendedNights: SuspendedNight[]
+  /** The target a self-exploded wolf named for the night of `round`, read out only that night. */
+  knifeHint: { seat: number; round: number } | null
   settlementCounter: number
   decisiveVictory: DualDecisiveVictory | null
   events: DualGameEvent[]
@@ -251,6 +262,7 @@ export const createDualGameState = (): DualGameState => ({
   elderLastTargetByIdentity: {},
   silencedSeat: null,
   silencedRound: null,
+  carriedSilencedSeats: [],
   crowLastTargetByIdentity: {},
   crowMarkedSeat: null,
   crowMarkedRound: null,
@@ -272,6 +284,8 @@ export const createDualGameState = (): DualGameState => ({
   delayedOldRogueDeaths: [],
   settlementReturnStep: null,
   settlementWindow: null,
+  suspendedNights: [],
+  knifeHint: null,
   settlementCounter: 0,
   decisiveVictory: null,
   events: [],
@@ -593,10 +607,13 @@ const eligibleDeathShotIdentityKeysFor = (state: DualGameState): string[] => {
     const roleId = roleIdForIdentityKey(state, death.identityKey)
     if (roleId !== 'hunter' && roleId !== 'wolf_king') continue
     if (identityResourceAmount(state, death.identityKey, 'shot') <= 0) continue
+    const otherNightCauses = (death.otherNightCauses ?? []).filter(
+      (cause) => cause !== 'poison' || !state.config.variants.laterNightPoisonAllowsShot,
+    )
     if (
       canTriggerShotSkill({
         skill: roleId === 'hunter' ? 'hunter' : 'wolf-king',
-        causes: death.causes,
+        causes: [...death.causes, ...otherNightCauses],
         bombAllowsShot: state.config.variants.bombDeathAllowsSkills,
         adminAllowsShot: null,
       })
@@ -606,6 +623,16 @@ const eligibleDeathShotIdentityKeysFor = (state: DualGameState): string[] => {
   }
   return eligible
 }
+
+const hasEffectiveWolfAttack = (window: SettlementWindow, identityKey: string) =>
+  window.effects.some(
+    (effect) =>
+      effect.type === 'wolf-attack' &&
+      effect.status !== 'prevented' &&
+      effect.status !== 'skipped' &&
+      !effect.preventedByEffectId &&
+      effect.targetIdentityKeys.includes(identityKey),
+  )
 
 const nextDeathShotIdentityKeyFor = (state: DualGameState): string | null =>
   eligibleDeathShotIdentityKeysFor(state)[0] ?? null
@@ -812,8 +839,12 @@ export const useDualGameStore = defineStore('dual-game', {
       (state) =>
       (identityKey: string): DualRoleId | null =>
         state.hiddenWolfLearnedRoles[identityKey] ?? null,
-    silencedSeatForToday: (state): number | null =>
-      state.silencedRound === state.round ? state.silencedSeat : null,
+    /** Last night's silence plus the ones carried over from days that were cut short. */
+    silencedSeatsForToday: (state): number[] => {
+      const seats = new Set(state.carriedSilencedSeats)
+      if (state.silencedRound === state.round && state.silencedSeat) seats.add(state.silencedSeat)
+      return [...seats].sort((first, second) => first - second)
+    },
     crowMarkedSeatForToday: (state): number | null =>
       state.crowMarkedRound === state.round ? state.crowMarkedSeat : null,
     currentDeathShotCardId: (state): 'hunter' | 'wolf_king' | null => {
@@ -867,16 +898,18 @@ export const useDualGameStore = defineStore('dual-game', {
       state.config.variants.sheriffElection && !state.sheriffElectionCompleted,
     /** Who can be elected right now: the PK stage, or everyone still running. */
     sheriffCandidateSeats: (state): number[] => {
-      const { enrolledSeats, withdrawnSeats, pkSeats } = state.sheriffElection
+      const { enrolledSeats, withdrawnSeats, explodedSeats, pkSeats } = state.sheriffElection
       const running = pkSeats.length
         ? pkSeats
         : enrolledSeats.filter((seat) => !withdrawnSeats.includes(seat))
-      return running.filter((seat) => activeIdentity(state, seat) !== null)
+      return running.filter(
+        (seat) => activeIdentity(state, seat) !== null && !explodedSeats.includes(seat),
+      )
     },
-    /** First round: only seats that never ran. PK: everyone who is not on the PK stage. */
+    /** First round: only seats that never ran. PK: everyone else. Never an exploded wolf. */
     sheriffVoterSeats(state): number[] {
-      const { enrolledSeats, pkSeats } = state.sheriffElection
-      const excluded = pkSeats.length ? pkSeats : enrolledSeats
+      const { enrolledSeats, explodedSeats, pkSeats } = state.sheriffElection
+      const excluded = [...(pkSeats.length ? pkSeats : enrolledSeats), ...explodedSeats]
       return allSeatsFor(state).filter((seat) => this.seatCanVote(seat) && !excluded.includes(seat))
     },
     sheriffBallots(state): DualBallot[] {
@@ -895,13 +928,52 @@ export const useDualGameStore = defineStore('dual-game', {
           candidates: voteCandidatesFor(state, this.sheriffCandidateSeats),
         })
     },
+    /** Wolves that may self-explode now: during speeches only, never during a vote. */
+    selfExplodeSeats: (state): number[] => {
+      const inElection =
+        state.step === 'sheriff-election' && state.sheriffElection.stage === 'speeches'
+      if (!inElection && state.step !== 'day-speech') return []
+      return allSeatsFor(state).filter((seat) => {
+        const identity = activeIdentity(state, seat)
+        if (!identity || !cardCanSelfExplode(identity.roleId)) return false
+        return !inElection || !state.sheriffElection.explodedSeats.includes(seat)
+      })
+    },
+    /** Every seat the wolves can attack tonight, including the lower card of the exploding wolf. */
+    knifeHintSeatsFor:
+      (state) =>
+      (explodingSeat: number): number[] =>
+        allSeatsFor(state).filter((seat) => {
+          const identity = activeIdentity(state, seat)
+          if (seat !== explodingSeat) return identity !== null
+          return (
+            identity?.slot === 'upper' &&
+            !state.deadIdentityKeys.includes(dualIdentityKey(seat, 'lower'))
+          )
+        }),
+    knifeHintForTonight: (state): number | null =>
+      state.knifeHint?.round === state.round ? state.knifeHint.seat : null,
+    /**
+     * What the moderator announces at dawn, one entry per night. Only cards that died on the
+     * first night get last words.
+     */
+    nightDeathReports: (
+      state,
+    ): Array<{ night: number; deaths: DualIdentityDeath[]; lastWords: boolean }> =>
+      (state.settlementWindow?.nights ?? [state.round]).map((night) => ({
+        night,
+        deaths: state.nightDeaths.filter((death) => (death.night ?? state.round) === night),
+        lastWords: night === 1,
+      })),
     sequencePrinceCanAct: (state): boolean =>
       !state.sequencePrinceUsed &&
       state.sequencePrinceOfferedRound !== state.round &&
       roleIsActive(state, 'sequence_prince'),
     dueOldRogueDeaths: (state): DelayedOldRogueDeath[] =>
       state.delayedOldRogueDeaths.filter(
-        (death) => death.diesAfterSpeechOnRound <= state.round,
+        (death) =>
+          death.diesAfterSpeechOnRound <= state.round &&
+          !state.deadIdentityKeys.includes(death.identityKey),
       ),
     gravediggerResult: (
       state,
@@ -1102,12 +1174,15 @@ export const useDualGameStore = defineStore('dual-game', {
       this.identityConfirmed = false
       this.deadIdentityKeys = []
       this.settlementWindow = null
+      this.suspendedNights = []
+      this.knifeHint = null
       this.settlementCounter = 0
       this.decisiveVictory = null
       this.identityResources = {}
       this.elderLastTargetByIdentity = {}
       this.silencedSeat = null
       this.silencedRound = null
+      this.carriedSilencedSeats = []
       this.crowLastTargetByIdentity = {}
       this.crowMarkedSeat = null
       this.crowMarkedRound = null
@@ -1199,6 +1274,7 @@ export const useDualGameStore = defineStore('dual-game', {
         elderLastTargetByIdentity: { ...this.elderLastTargetByIdentity },
         silencedSeat: this.silencedSeat,
         silencedRound: this.silencedRound,
+        carriedSilencedSeats: [...this.carriedSilencedSeats],
         crowLastTargetByIdentity: { ...this.crowLastTargetByIdentity },
         crowMarkedSeat: this.crowMarkedSeat,
         crowMarkedRound: this.crowMarkedRound,
@@ -1224,6 +1300,8 @@ export const useDualGameStore = defineStore('dual-game', {
         settlementWindow: this.settlementWindow
           ? cloneSettlementWindow(this.settlementWindow)
           : null,
+        suspendedNights: cloneJson(this.suspendedNights),
+        knifeHint: this.knifeHint ? { ...this.knifeHint } : null,
         settlementCounter: this.settlementCounter,
         decisiveVictory: this.decisiveVictory ? { ...this.decisiveVictory } : null,
         events: this.events.map(cloneEvent),
@@ -1255,6 +1333,7 @@ export const useDualGameStore = defineStore('dual-game', {
       this.elderLastTargetByIdentity = { ...snapshot.elderLastTargetByIdentity }
       this.silencedSeat = snapshot.silencedSeat
       this.silencedRound = snapshot.silencedRound
+      this.carriedSilencedSeats = [...snapshot.carriedSilencedSeats]
       this.crowLastTargetByIdentity = { ...snapshot.crowLastTargetByIdentity }
       this.crowMarkedSeat = snapshot.crowMarkedSeat
       this.crowMarkedRound = snapshot.crowMarkedRound
@@ -1280,6 +1359,8 @@ export const useDualGameStore = defineStore('dual-game', {
       this.settlementWindow = snapshot.settlementWindow
         ? cloneSettlementWindow(snapshot.settlementWindow)
         : null
+      this.suspendedNights = cloneJson(snapshot.suspendedNights)
+      this.knifeHint = snapshot.knifeHint ? { ...snapshot.knifeHint } : null
       this.settlementCounter = snapshot.settlementCounter
       this.decisiveVictory = snapshot.decisiveVictory ? { ...snapshot.decisiveVictory } : null
       this.events = snapshot.events.map(cloneEvent)
@@ -1557,14 +1638,10 @@ export const useDualGameStore = defineStore('dual-game', {
       let poisonEffectId: string | undefined
       if (seat && targetKey && this.settlementWindow) {
         poisonEffectId = `${this.settlementWindow.id}:poison`
-        const alreadyHitByWolf = this.settlementWindow.effects.some(
-          (effect) =>
-            effect.type === 'wolf-attack' &&
-            effect.status !== 'prevented' &&
-            effect.status !== 'skipped' &&
-            !effect.preventedByEffectId &&
-            effect.targetIdentityKeys.includes(targetKey),
-        )
+        const alreadyHitByWolf = [
+          ...this.suspendedNights.map(({ window }) => window),
+          this.settlementWindow,
+        ].some((window) => hasEffectiveWolfAttack(window, targetKey))
         if (roleIdForIdentityKey(this, targetKey) === 'old_rogue' && !alreadyHitByWolf) {
           this.delayedOldRogueDeaths.push({
             identityKey: targetKey,
@@ -1847,6 +1924,13 @@ export const useDualGameStore = defineStore('dual-game', {
         transitionedIdentityKeys.length === 0 &&
         effect.targetIdentityKeys.length > 0
       if (!this.settlementWindow) return
+      const diesEarlier = this.settlementWindow.pendingDeaths.some(
+        (death) =>
+          effect.targetIdentityKeys.includes(death.identityKey) &&
+          death.night !== undefined &&
+          effect.night !== undefined &&
+          death.night < effect.night,
+      )
       this.addEvent(
         'settlement-effect-resolved',
         this.settlementWindow.phase === 'night' ? 'night' : 'day',
@@ -1854,10 +1938,15 @@ export const useDualGameStore = defineStore('dual-game', {
         effectType: effect.type,
         status:
           effect.status === 'prevented'
-            ? 'prevented'
+            ? effectHitDeadCard(effect)
+              ? 'no-effect'
+              : 'prevented'
             : alreadyPending
-              ? 'additional-cause'
+              ? diesEarlier
+                ? 'dying-earlier'
+                : 'additional-cause'
               : 'pending-death',
+        ...(effect.night === undefined ? {} : { night: effect.night }),
         targetIdentityIds: effect.targetIdentityKeys,
         transitionedIdentityIds: transitionedIdentityKeys,
         effectId: effect.id,
@@ -1892,15 +1981,9 @@ export const useDualGameStore = defineStore('dual-game', {
               death.identityKey === identityKey &&
               death.causes.some((cause) => cause !== 'poison'),
           )
-          const hasEffectiveWolfAttack = nextWindow.effects.some(
-            (otherEffect) =>
-              otherEffect.type === 'wolf-attack' &&
-              otherEffect.status !== 'prevented' &&
-              otherEffect.status !== 'skipped' &&
-              !otherEffect.preventedByEffectId &&
-              otherEffect.targetIdentityKeys.includes(identityKey),
-          )
-          if (alreadyDyingFromAnotherCause || hasEffectiveWolfAttack) return true
+          if (alreadyDyingFromAnotherCause || hasEffectiveWolfAttack(nextWindow, identityKey)) {
+            return true
+          }
 
           changed = true
           if (
@@ -1958,7 +2041,11 @@ export const useDualGameStore = defineStore('dual-game', {
         if (targetKey && skillSuppressed) status = 'suppressed'
         else if (targetKey && !targetUnavailable && !targetImmune) {
           effectId = `${this.settlementWindow.id}:charm:${this.settlementWindow.effects.length + 1}`
+          const night = this.settlementWindow.pendingDeaths.find(
+            (death) => death.identityKey === wolfBeautyIdentityKey,
+          )?.night
           this.settlementWindow = queueFollowUpSettlementEffect(this.settlementWindow, {
+            ...(night === undefined ? {} : { night }),
             id: effectId,
             type: 'charm',
             sourceIdentityKeys: [wolfBeautyIdentityKey],
@@ -2128,7 +2215,21 @@ export const useDualGameStore = defineStore('dual-game', {
       this.saveCheckpoint()
       if (this.sheriffElectionPending) {
         this.step = 'sheriff-election'
+        // A self-explosion may have left a single candidate, who is now elected.
+        if (this.sheriffElection.stage === 'speeches') this.settleSheriffWithoutVote(false)
         return true
+      }
+      return this.settleCollectedNights()
+    },
+    /** Settles the night, together with any earlier ones an interrupted election left open. */
+    settleCollectedNights() {
+      if (this.settlementWindow && this.suspendedNights.length) {
+        this.settlementWindow = mergeSuspendedNights(
+          this.suspendedNights,
+          { round: this.round, window: this.settlementWindow },
+          this.deadIdentityKeys,
+        )
+        this.suspendedNights = []
       }
       return this.resolveSettlementUntilDecision()
     },
@@ -2178,7 +2279,13 @@ export const useDualGameStore = defineStore('dual-game', {
               : pending.causes.includes('charm')
                 ? 'charm'
                 : 'wolf'
-        deaths.push({ seat: parsed.seat, slot: parsed.slot, roleId, source })
+        deaths.push({
+          seat: parsed.seat,
+          slot: parsed.slot,
+          roleId,
+          source,
+          ...(pending.night === undefined ? {} : { night: pending.night }),
+        })
         if (
           scheduleBomb &&
           roleId === 'bomb' &&
@@ -2229,6 +2336,8 @@ export const useDualGameStore = defineStore('dual-game', {
       this.step = returnStep
       this.settlementReturnStep = null
       this.sheriffTransferFromIdentityKey = null
+      // A sheriff who self-exploded had to hand over the badge first; now night falls.
+      if (this.settlementWindow.id.startsWith('settlement-self-explode-')) this.startNextNight()
       return true
     },
     closeSettlementWindow() {
@@ -2336,8 +2445,14 @@ export const useDualGameStore = defineStore('dual-game', {
       const outcome = outcomeWithoutVote(
         voteCandidatesFor(this, this.sheriffCandidateSeats),
         this.sheriffVoterSeats,
+        this.playerSeats.every(
+          (seat) =>
+            this.sheriffElection.enrolledSeats.includes(seat) || !activeIdentity(this, seat),
+        ),
       )
-      if (!outcome || (outcome.reason === 'nobody-can-vote' && !speechesOver)) return false
+      if (!outcome) return false
+      const needsVoters = outcome.reason === 'nobody-can-vote' || outcome.reason === 'no-voters-left'
+      if (needsVoters && !speechesOver) return false
       this.sheriffElection.stage = 'result'
       this.sheriffElection.outcome = outcome
       return true
@@ -2370,6 +2485,7 @@ export const useDualGameStore = defineStore('dual-game', {
           stage: 'speeches',
           enrolledSeats: this.sheriffElection.enrolledSeats,
           withdrawnSeats: this.sheriffElection.withdrawnSeats,
+          explodedSeats: this.sheriffElection.explodedSeats,
           pkSeats: [...outcome.seats],
         }
         return true
@@ -2384,7 +2500,88 @@ export const useDualGameStore = defineStore('dual-game', {
         targetIdentityId: this.sheriffIdentityKey,
       })
       this.step = 'night-resolve'
-      return this.resolveSettlementUntilDecision()
+      return this.settleCollectedNights()
+    },
+    /**
+     * A wolf reveals itself during speeches: its current card dies and night falls at once. Its
+     * lower card is active from that night on.
+     */
+    selfExplode(seat: number, knifeHintSeat: number | null) {
+      const identity = activeIdentity(this, seat)
+      if (!identity || !this.selfExplodeSeats.includes(seat)) return false
+      if (knifeHintSeat !== null && !this.knifeHintSeatsFor(seat).includes(knifeHintSeat)) {
+        return false
+      }
+      const duringElection = this.step === 'sheriff-election'
+      const phase = duringElection ? 'night' : 'day'
+      const identityKey = dualIdentityKey(seat, identity.slot)
+      this.saveCheckpoint()
+      this.addEvent('self-exploded', phase, {
+        actorIdentityId: identityKey,
+        during: duringElection ? 'sheriff-election' : 'day-speech',
+        knifeHintSeat,
+      })
+      this.knifeHint =
+        knifeHintSeat === null ? null : { seat: knifeHintSeat, round: this.round + 1 }
+      const goodHadWon = victoryConditions(this, this.deadIdentityKeys).good
+      this.deadIdentityKeys.push(identityKey)
+      if (!goodHadWon && victoryConditions(this, this.deadIdentityKeys).good) {
+        const reason: DualGameResultReason = {
+          code: 'all-wolves-dead',
+          effectType: 'self-explode',
+        }
+        this.addEvent('victory-candidate', 'result', {
+          winner: 'good',
+          reason,
+          targetIdentityIds: [identityKey],
+          decidingEffectId: `self-explode:${identityKey}`,
+          settlementWindowId: 'self-explode',
+        })
+        this.markDecisiveVictory('good', reason)
+      }
+      this.postponeOldRogueDeaths(phase)
+      if (duringElection) this.interruptSheriffElection(seat)
+      else this.carriedSilencedSeats = []
+      if (sheriffCardIsDead(this)) {
+        return this.openFollowUpWindow('self-explode', 'night-intro')
+      }
+      this.startNextNight()
+      return true
+    },
+    /** Old rogues due after today's speeches live on until the next day's speeches are over. */
+    postponeOldRogueDeaths(phase: DualGameEventPhase) {
+      for (const death of this.dueOldRogueDeaths) {
+        death.diesAfterSpeechOnRound = this.round + 1
+        this.addEvent('old-rogue-postponed', phase, {
+          actorIdentityId: death.identityKey,
+          cause: death.cause,
+          diesAfterSpeechOnRound: death.diesAfterSpeechOnRound,
+        })
+      }
+    },
+    /** Leaves the night unsettled; the election goes on tomorrow, or a second wolf ends it. */
+    interruptSheriffElection(explodedSeat: number) {
+      this.sheriffElection.explodedSeats.push(explodedSeat)
+      if (this.settlementWindow) {
+        this.suspendedNights.push({ round: this.round, window: this.settlementWindow })
+        this.settlementWindow = null
+      }
+      this.carriedSilencedSeats = this.config.variants.silenceCarriesOver
+        ? this.silencedSeatsForToday
+        : []
+      if (this.carriedSilencedSeats.length) {
+        this.addEvent('silence-carried-over', 'night', {
+          seats: [...this.carriedSilencedSeats],
+          appliesOnRound: this.round + 1,
+        })
+      }
+      if (this.sheriffElection.explodedSeats.length < explosionsThatSwallowBadge) return
+      this.sheriffElectionCompleted = true
+      this.addEvent('sheriff-decided', 'night', {
+        decision: 'lost',
+        reason: 'badge-swallowed',
+        targetIdentityId: null,
+      })
     },
     confirmSheriffTransfer(seat: number | null) {
       const sourceIdentityKey = this.sheriffTransferFromIdentityKey
@@ -2412,13 +2609,17 @@ export const useDualGameStore = defineStore('dual-game', {
       this.saveCheckpoint()
       // The gravedigger only learns about the previous day, so each new day starts clean.
       this.lastExiledIdentityKey = null
-      this.addEvent('dawn-announced', 'day', {
-        deadIdentityIds: this.nightDeaths.map((death) => dualIdentityKey(death.seat, death.slot)),
-      })
+      const reports = this.nightDeathReports
+      for (const { night, deaths, lastWords } of reports) {
+        this.addEvent('dawn-announced', 'day', {
+          deadIdentityIds: deaths.map((death) => dualIdentityKey(death.seat, death.slot)),
+          ...(reports.length > 1 ? { night, lastWords } : {}),
+        })
+      }
       return this.continueAfterDawn()
     },
     /** Runs waiting death skills and a pending badge transfer in a day window of their own. */
-    openFollowUpWindow(kind: 'dawn-shot' | 'admin', returnStep: DualGameStep): boolean {
+    openFollowUpWindow(kind: 'dawn-shot' | 'admin' | 'self-explode', returnStep: DualGameStep): boolean {
       this.settlementCounter += 1
       this.settlementWindow = {
         ...createSettlementWindow(
@@ -2441,6 +2642,13 @@ export const useDualGameStore = defineStore('dual-game', {
         ? startBomb() || startShots()
         : startShots() || startBomb()
       if (started) return true
+      this.step = 'day-speech'
+      return true
+    },
+    /** The speeches are over: from here until night nobody can self-explode. */
+    confirmDaySpeeches() {
+      if (this.step !== 'day-speech') return false
+      this.saveCheckpoint()
       this.step = this.dueOldRogueDeaths.length ? 'old-rogue-resolve' : 'day-vote'
       return true
     },
@@ -2683,6 +2891,10 @@ export const useDualGameStore = defineStore('dual-game', {
         return false
       }
       this.saveCheckpoint()
+      this.carriedSilencedSeats = []
+      this.startNextNight()
+    },
+    startNextNight() {
       this.round += 1
       this.step = 'night-intro'
       this.selections = freshSelections()

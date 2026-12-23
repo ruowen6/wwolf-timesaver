@@ -14,7 +14,7 @@ export const enCards = {
     shortLabel: 'W',
     summary: 'Joins the ordinary wolf-team action while active.',
     rulesText:
-      'Only active wolf identities wake with the team. A dormant lower card neither acts nor recognizes teammates.',
+      'Only active wolf identities wake with the team. A dormant lower card neither acts nor recognizes teammates. May self-explode during speeches: the current card dies and night falls at once.',
   },
   wolf_beauty: {
     name: 'Wolf Beauty',

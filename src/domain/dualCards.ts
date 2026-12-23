@@ -15,7 +15,7 @@ export const dualCards: DualCardDefinition[] = [
     id: 'wolf',
     camp: 'wolf',
     defaultCategory: 'wolf',
-    abilityIds: ['wolf-team-action'],
+    abilityIds: ['wolf-team-action', 'self-explode'],
     resourceSpecs: [],
     tags: ['wolf-team'],
   },
@@ -212,6 +212,10 @@ export const cardHasDeathSkill = (roleId: DualRoleId): boolean =>
   dualCardById[roleId].abilityIds.some(
     (abilityId) => abilityId === 'death-shot' || abilityId === 'wolf-beauty-death',
   )
+
+/** Only cards with this ability may self-explode; most special wolves cannot. */
+export const cardCanSelfExplode = (roleId: DualRoleId): boolean =>
+  dualCardById[roleId].abilityIds.includes('self-explode')
 
 export const isGoldBabyCombination = (
   upperRoleId: DualRoleId | null,

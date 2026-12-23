@@ -404,7 +404,7 @@ const confirmSetup = async () => {
               ><strong>{{ ui.sheriffRulesName }}</strong
               ><small>{{ ui.sheriffRulesDescription }}</small></span
             >
-            <b>{{ rules.sheriffElection ? 2 : 1 }} 项</b>
+            <b>{{ rules.sheriffElection ? 4 : 1 }} 项</b>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5" /></svg>
           </summary>
           <div class="rule-list">
@@ -453,6 +453,54 @@ const confirmSetup = async () => {
                   @click="setBoolean('sheriffSpeechesWhenAllRun', false)"
                 >
                   {{ ui.sheriffAllRunSkip }}
+                </button>
+              </div>
+            </div>
+            <div v-if="rules.sheriffElection" class="rule-row">
+              <div>
+                <strong>{{ ui.silenceCarryRuleTitle }}</strong
+                ><small>{{ ui.silenceCarryRuleDescription }}</small>
+              </div>
+              <div class="segment-control" role="group" :aria-label="ui.silenceCarryRuleTitle">
+                <button
+                  type="button"
+                  data-testid="silence-carry-on"
+                  :class="{ active: rules.silenceCarriesOver }"
+                  @click="setBoolean('silenceCarriesOver', true)"
+                >
+                  {{ ui.silenceCarryOn }}
+                </button>
+                <button
+                  type="button"
+                  data-testid="silence-carry-off"
+                  :class="{ active: !rules.silenceCarriesOver }"
+                  @click="setBoolean('silenceCarriesOver', false)"
+                >
+                  {{ ui.silenceCarryOff }}
+                </button>
+              </div>
+            </div>
+            <div v-if="rules.sheriffElection" class="rule-row">
+              <div>
+                <strong>{{ ui.laterPoisonRuleTitle }}</strong
+                ><small>{{ ui.laterPoisonRuleDescription }}</small>
+              </div>
+              <div class="segment-control" role="group" :aria-label="ui.laterPoisonRuleTitle">
+                <button
+                  type="button"
+                  data-testid="later-poison-shot-allowed"
+                  :class="{ active: rules.laterNightPoisonAllowsShot }"
+                  @click="setBoolean('laterNightPoisonAllowsShot', true)"
+                >
+                  {{ ui.laterPoisonShotAllowed }}
+                </button>
+                <button
+                  type="button"
+                  data-testid="later-poison-shot-forbidden"
+                  :class="{ active: !rules.laterNightPoisonAllowsShot }"
+                  @click="setBoolean('laterNightPoisonAllowsShot', false)"
+                >
+                  {{ ui.laterPoisonShotForbidden }}
                 </button>
               </div>
             </div>

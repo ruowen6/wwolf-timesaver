@@ -51,6 +51,14 @@ export interface DualUiMessages {
   sheriffAllRunRuleDescription: string
   sheriffAllRunSpeeches: string
   sheriffAllRunSkip: string
+  laterPoisonRuleTitle: string
+  laterPoisonRuleDescription: string
+  laterPoisonShotForbidden: string
+  laterPoisonShotAllowed: string
+  silenceCarryRuleTitle: string
+  silenceCarryRuleDescription: string
+  silenceCarryOn: string
+  silenceCarryOff: string
   endGameTitle: string
   endGameRuling: string
   endGameHint: string

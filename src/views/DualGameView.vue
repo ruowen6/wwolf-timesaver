@@ -7,6 +7,7 @@ import SaveStatus from '@/components/common/SaveStatus.vue'
 import EndGamePanel from '@/components/dual/EndGamePanel.vue'
 import DualBallotBoard from '@/components/dual/DualBallotBoard.vue'
 import DualRoundTable from '@/components/dual/DualRoundTable.vue'
+import DualSelfExplode from '@/components/dual/DualSelfExplode.vue'
 import DualSheriffElection from '@/components/dual/DualSheriffElection.vue'
 import DualVoteTally from '@/components/dual/DualVoteTally.vue'
 import GodToolbox from '@/components/dual/GodToolbox.vue'
@@ -14,11 +15,12 @@ import IdentityReveal from '@/components/game/IdentityReveal.vue'
 import PromptPanel from '@/components/game/PromptPanel.vue'
 import SeatGrid from '@/components/game/SeatGrid.vue'
 import { dualRoleOrder, dualWolfRoleIds } from '@/domain/dualCards'
-import type { DualGameStep, DualRoleId } from '@/domain/dualGame'
+import type { DualGameStep, DualIdentityDeath, DualRoleId } from '@/domain/dualGame'
 import { dualIdentityKey } from '@/domain/dualGame'
+import type { DualGameEvent } from '@/domain/dualEvents'
 import type { DualBallot } from '@/domain/dualVoting'
 import type { SeatView } from '@/domain/game'
-import { renderGameResultReason, renderVoteAnnouncement } from '@/i18n'
+import { renderGameResultReason, renderNightName, renderVoteAnnouncement } from '@/i18n'
 import { dualRoleById } from '@/presentation/dualCards'
 import { useDualGameStore } from '@/stores/dualGame'
 import { useDualSaveStore } from '@/stores/dualSave'
@@ -138,6 +140,7 @@ const stepProgress: Record<DualGameStep, number> = {
   dawn: 22,
   'dawn-shots': 22,
   'bomb-resolve': 22,
+  'day-speech': 23,
   'old-rogue-resolve': 23,
   'day-vote': 23,
   'vote-result': 24,
@@ -147,12 +150,44 @@ const stepProgress: Record<DualGameStep, number> = {
   'game-over': 25,
 }
 
-const everyoneRan = computed(
+const nobodyCanVoteForSheriff = computed(
   () => game.sheriffElection.enrolledSeats.length > 0 && game.sheriffVoterSeats.length === 0,
 )
-const morningAfterElection = computed(() => game.round === 1 && game.sheriffElectionCompleted)
+const happenedToday = (test: (event: DualGameEvent) => boolean) =>
+  game.events.some((event) => event.round === game.round && test(event))
+const morningAfterElection = computed(() =>
+  happenedToday((event) => event.type === 'sheriff-decided'),
+)
+/** The election was cut short yesterday and nothing has happened in it yet this morning. */
+const electionJustResumed = computed(
+  () =>
+    game.sheriffElection.explodedSeats.length > 0 &&
+    !happenedToday((event) => event.type.startsWith('sheriff-')),
+)
+const lastDayEvents = computed(() => game.events.filter((event) => event.round === game.round - 1))
+const nightAfterExplosion = computed(() =>
+  lastDayEvents.value.some((event) => event.type === 'self-exploded'),
+)
+const badgeJustSwallowed = computed(() =>
+  lastDayEvents.value.some(
+    (event) => event.type === 'sheriff-decided' && event.payload.reason === 'badge-swallowed',
+  ),
+)
+const isSpeechTime = computed(
+  () =>
+    game.step === 'day-speech' ||
+    (game.step === 'sheriff-election' && game.sheriffElection.stage === 'speeches'),
+)
+const silenceNotice = computed(() =>
+  game.silencedSeatsForToday.length
+    ? `${game.silencedSeatsForToday.join('、')} 号被禁言，只能用手势表达。`
+    : '',
+)
+const knifeHintLine = computed(() =>
+  game.knifeHintForTonight ? `自爆的狼指刀 ${game.knifeHintForTonight} 号` : '',
+)
 const sheriffPrompt = computed(() => {
-  const { stage, pkSeats, voteCount } = game.sheriffElection
+  const { stage, pkSeats, explodedSeats, voteCount } = game.sheriffElection
   const seats = game.sheriffCandidateSeats.join('、')
   if (stage === 'signup') {
     return {
@@ -165,40 +200,47 @@ const sheriffPrompt = computed(() => {
   if (stage === 'speeches' && pkSeats.length) {
     return {
       eyebrow: '警长竞选 · PK',
-      title: 'PK 台发言',
-      prompt: `${seats} 号平票，请依次发言，然后重新投票。`,
+      title: electionJustResumed.value ? '继续 PK 台发言' : 'PK 台发言',
+      prompt: electionJustResumed.value
+        ? `天亮了，请睁眼。警长竞选继续，由 ${seats} 号接着昨天的 PK 发言，然后重新投票。`
+        : `${seats} 号平票，请依次发言，然后重新投票。`,
       instruction: '再次平票则警徽流失，本局没有警长。',
     }
   }
   if (stage === 'speeches') {
     return {
       eyebrow: '警长竞选 · 发言',
-      title: '竞选发言',
-      prompt: `请 ${seats} 号依次发言。要退水的玩家，请在投票前示意。`,
-      instruction: everyoneRan.value
-        ? '所有人都上警，没有人能投票：发言结束后宣布没有警长；退水到只剩一人时自动当选。'
-        : '退水后首轮不能投票，进入 PK 才恢复投票权；只剩一人时自动当选。',
+      title: electionJustResumed.value ? '继续竞选发言' : '竞选发言',
+      prompt: electionJustResumed.value
+        ? `天亮了，请睁眼。警长竞选继续，从昨天被打断的发言接着进行，还在竞选的是 ${seats} 号。`
+        : `请 ${seats} 号依次发言。要退水的玩家，请在投票前示意。`,
+      instruction: `${electionJustResumed.value ? '先不要公布夜间死亡。' : ''}${
+        nobodyCanVoteForSheriff.value
+          ? '没有人能投票：发言结束后宣布没有警长；退水到只剩一人时自动当选。'
+          : '退水后首轮不能投票，进入 PK 才恢复投票权；只剩一人时自动当选。'
+      }`,
     }
   }
   if (stage === 'vote') {
+    const exploded = explodedSeats.length ? `自爆的 ${explodedSeats.join('、')} 号不能投票。` : ''
     return pkSeats.length
       ? {
           eyebrow: '警长竞选 · PK 重投',
           title: '记录 PK 重投',
           prompt: `请 PK 台以外的玩家重新投票，只能投给 ${seats} 号。`,
-          instruction: '退水的玩家恢复投票权，每人 1 票。',
+          instruction: `退水的玩家恢复投票权，每人 1 票。${exploded}`,
         }
       : {
           eyebrow: '警长竞选 · 投票',
           title: '记录警长投票',
           prompt: `请没有上警的玩家投票，可以投给 ${seats} 号，也可以弃票。`,
-          instruction: '只有一开始就没上警的玩家能投票，每人 1 票。全员弃票则没有警长。',
+          instruction: `只有一开始就没上警的玩家能投票，每人 1 票。${exploded}全员弃票则没有警长。`,
         }
   }
   return {
     eyebrow: `警长竞选 · ${voteCount ? '唱票' : '结果'}`,
     title: voteCount ? '警长投票唱票' : '宣布竞选结果',
-    prompt: '请按下方结果，向全场宣布。',
+    prompt: `${electionJustResumed.value ? '天亮了，请睁眼。警长竞选继续。' : ''}请按下方结果，向全场宣布。`,
     instruction: voteCount
       ? '记错了可以按“上一步”回去改票，已经录入的票会保留。'
       : '记错了可以按“上一步”回去修改。',
@@ -246,8 +288,14 @@ const prompt = computed(() => {
     'night-intro': {
       eyebrow: `第 ${game.round} 夜 · 准备`,
       title: '天黑请闭眼',
-      prompt: '请确认所有玩家已经闭眼。角色第一次睁眼时，我们同步登记上下身份。',
-      instruction: '无需提前登记身份；之后每次登记都紧接该角色当晚的行动。',
+      prompt: nightAfterExplosion.value
+        ? `有狼人自爆${badgeJustSwallowed.value ? '，警徽被吞，本局没有警长' : ''}。现在天黑，所有玩家请闭眼。`
+        : '请确认所有玩家已经闭眼。角色第一次睁眼时，我们同步登记上下身份。',
+      instruction: nightAfterExplosion.value
+        ? game.suspendedNights.length
+          ? '先不要公布之前的夜间死亡：该死的牌还没有结算，今晚照常行动。自爆者的下牌今晚已经启用。'
+          : '自爆者如果还有下牌，今晚已经启用。'
+        : '无需提前登记身份；之后每次登记都紧接该角色当晚的行动。',
       tone: 'night',
     },
     'gold-babies': {
@@ -260,7 +308,11 @@ const prompt = computed(() => {
     wolves: {
       eyebrow: `第 ${game.round} 夜 · 狼人`,
       title: game.hasActiveWolfTeam ? '狼人请选择击杀目标' : '本夜没有生效普通狼队',
-      prompt: game.hasActiveWolfTeam ? '请选择今晚要击杀的玩家。' : '所有非隐狼狼牌均未生效或已出局，本步骤空刀。',
+      prompt: knifeHintLine.value
+        ? `${knifeHintLine.value}，请狼人选择今晚要刀的玩家。`
+        : game.hasActiveWolfTeam
+          ? '请选择今晚要击杀的玩家。'
+          : '所有非隐狼狼牌均未生效或已出局，本步骤空刀。',
       instruction: game.hasActiveWolfTeam
         ? '可选择一张当前生效牌，也可不选目标主动空刀；下牌狼人尚未启用时不参与行动。'
         : '主持词保持一致；确认后记录“场上无狼导致空刀”。',
@@ -340,7 +392,7 @@ const prompt = computed(() => {
       eyebrow: `第 ${game.round} 夜 · 隐狼`,
       title: game.hiddenWolfCanCarry ? '隐狼已带刀' : '隐狼尚未带刀',
       prompt: game.hiddenWolfCanCarry
-        ? '其它狼人身份已全部出局，请选择今夜击杀目标。'
+        ? `${knifeHintLine.value && `${knifeHintLine.value}。`}其它狼人身份已全部出局，请选择今夜击杀目标。`
         : '请向隐狼示意当前狼队；本夜不参与普通狼刀。',
       instruction: game.hiddenWolfCanCarry ? '可选择当前生效身份，也可主动空刀。' : '确认后继续。',
       tone: 'night',
@@ -385,10 +437,14 @@ const prompt = computed(() => {
       prompt:
         victoryCandidateReason.value ||
         (game.sheriffElectionPending
-          ? '暂不结算或公布夜间死亡，先完成警长竞选。'
+          ? game.suspendedNights.length
+            ? '仍不结算或公布夜间死亡，先回到警长竞选。'
+            : '暂不结算或公布夜间死亡，先完成警长竞选。'
           : morningAfterElection.value
             ? '警长竞选已经结束，请稍等，马上公布昨夜信息。'
-            : '现在按顺序结算夜间效果。'),
+            : game.suspendedNights.length
+              ? '前几夜推迟的死亡和今夜一起结算，天亮后分别公布。'
+              : '现在按顺序结算夜间效果。'),
       instruction: game.currentVictoryCandidate
         ? '上帝可以现在判断游戏结束，或继续执行队列中的后续效果。'
         : game.sheriffElectionPending
@@ -411,9 +467,16 @@ const prompt = computed(() => {
     },
     dawn: {
       eyebrow: `第 ${game.round} 天 · 天亮`,
-      title: morningAfterElection.value ? '公布昨夜信息' : '天亮了，请睁眼',
-      prompt: '请按屏幕结果，向全场公布昨夜信息。',
-      instruction: '现场不公开死亡身份；身份信息只保留在主持和复盘界面。',
+      title: morningAfterElection.value
+        ? game.nightDeathReports.length > 1
+          ? '逐夜公布死亡信息'
+          : '公布昨夜信息'
+        : '天亮了，请睁眼',
+      prompt:
+        game.nightDeathReports.length > 1
+          ? '请按屏幕结果，向全场分别公布每一夜的信息。'
+          : '请按屏幕结果，向全场公布昨夜信息。',
+      instruction: `${game.nightDeathReports.length > 1 ? '逐夜分别公布；只有首夜死亡的玩家有遗言。' : ''}现场不公开死亡身份；身份信息只保留在主持和复盘界面。`,
       tone: 'day',
     },
     'dawn-shots': {
@@ -440,10 +503,17 @@ const prompt = computed(() => {
       instruction: '多个目标属于同一同时死亡组；枪牌是否能开枪按开局配置判定。',
       tone: 'day',
     },
+    'day-speech': {
+      eyebrow: `第 ${game.round} 天 · 发言`,
+      title: '白天发言',
+      prompt: `请大家依次发言。${silenceNotice.value}`,
+      instruction: '狼人可以在发言时自爆，自爆后立即入夜；开始投票后不能再自爆。',
+      tone: 'day',
+    },
     'old-rogue-resolve': {
       eyebrow: `第 ${game.round} 天 · 发言结束`,
       title: game.currentVictoryCandidate ? '延迟死亡产生候选胜负' : '结算老流氓状态',
-      prompt: victoryCandidateReason.value || '确认白天发言已结束，处理此时到期的中毒或负伤。',
+      prompt: victoryCandidateReason.value || '白天发言已经结束，处理此时到期的中毒或负伤。',
       instruction: '老流氓在延迟期间仍使用当前身份；到期后才进入死亡结算窗口。',
       tone: 'day',
     },
@@ -453,8 +523,8 @@ const prompt = computed(() => {
       prompt:
         game.dayVoteTieCount === 1
           ? `只能投给 ${game.dayVoteTieCandidateSeats.join('、')} 号；PK 台上的玩家不能投票。`
-          : '发言结束后开始投票，逐个记录每名玩家投给谁。',
-      instruction: `${game.silencedSeatForToday ? `${game.silencedSeatForToday} 号被禁言；` : ''}${game.crowMarkedSeatForToday ? `${game.crowMarkedSeatForToday} 号被乌鸦诅咒，自动 +1 票；` : ''}警长的票自动按 1.5 票计算。`,
+          : '发言结束，现在投票，逐个记录每名玩家投给谁。',
+      instruction: `${silenceNotice.value}${game.crowMarkedSeatForToday ? `${game.crowMarkedSeatForToday} 号被乌鸦诅咒，自动 +1 票；` : ''}警长的票自动按 1.5 票计算。`,
       tone: 'day',
     },
     'vote-result': {
@@ -522,9 +592,9 @@ const canPierceSelected = computed(() => {
     game.canPierceSeat(seat)
   )
 })
-const dawnAnnouncement = computed(() => {
+const describeDeaths = (deaths: DualIdentityDeath[]) => {
   const lostCards = new Map<number, number>()
-  for (const { seat } of game.nightDeaths) lostCards.set(seat, (lostCards.get(seat) ?? 0) + 1)
+  for (const { seat } of deaths) lostCards.set(seat, (lostCards.get(seat) ?? 0) + 1)
   const seatsLosing = (count: number) =>
     [...lostCards].filter(([, lost]) => lost === count).map(([seat]) => seat)
   const one = seatsLosing(1)
@@ -533,7 +603,19 @@ const dawnAnnouncement = computed(() => {
     ...(one.length ? [`${one.join('、')} 号失去一张身份牌`] : []),
     ...(two.length ? [`${two.join('、')} 号失去两张身份牌`] : []),
   ]
-  return parts.length ? parts.join('；') : '昨夜是平安夜'
+  return parts.join('；')
+}
+/** One line per night: a self-explosion during the election can delay earlier nights. */
+const dawnAnnouncements = computed(() => {
+  const reports = game.nightDeathReports
+  if (reports.length === 1) {
+    return [{ night: game.round, text: describeDeaths(game.nightDeaths) || '昨夜是平安夜', note: '' }]
+  }
+  return reports.map(({ night, deaths, lastWords }) => ({
+    night,
+    text: `${renderNightName(night, 'zh-CN')}：${describeDeaths(deaths) || '平安夜'}`,
+    note: deaths.length ? (lastWords ? '有遗言' : '没有遗言') : '',
+  }))
 })
 const sheriffTransferSourceSeat = computed(
   () => Number(game.sheriffTransferFromIdentityKey?.split(':')[0]) || null,
@@ -787,6 +869,9 @@ const continueStep = async () => {
       if (game.settlementWindow?.status === 'candidate-decision') game.continueSettlement()
       else if (game.settlementWindow?.status === 'awaiting-close') game.closeSettlementWindow()
       break
+    case 'day-speech':
+      game.confirmDaySpeeches()
+      break
     case 'old-rogue-resolve':
       if (
         game.settlementWindow?.status === 'candidate-decision' &&
@@ -873,10 +958,11 @@ const sheriffContinueLabel = computed(() => {
   if (stage === 'speeches') {
     if (withdrawingSeats.value.length) return `确认 ${withdrawingSeats.value.join('、')} 号退水`
     if (pkSeats.length) return '发言结束，开始重投'
-    return everyoneRan.value ? '发言结束，宣布没有警长' : '发言结束，开始投票'
+    return nobodyCanVoteForSheriff.value ? '发言结束，宣布没有警长' : '发言结束，开始投票'
   }
   if (stage === 'vote') return '计票并唱票'
-  return outcome?.decision === 'pk' ? '宣布完成，进入 PK 发言' : '宣布完成，结算昨夜效果'
+  if (outcome?.decision === 'pk') return '宣布完成，进入 PK 发言'
+  return game.suspendedNights.length ? '宣布完成，结算前两夜效果' : '宣布完成，结算昨夜效果'
 })
 
 const continueLabel = computed(() => {
@@ -911,15 +997,22 @@ const continueLabel = computed(() => {
     if (game.settlementWindow?.status === 'candidate-decision') return '不结束，继续结算'
     return isAdminFollowUp.value ? '完成修正后续' : '完成天亮后开枪结算'
   }
+  if (game.step === 'day-speech') {
+    return game.dueOldRogueDeaths.length ? '发言结束，结算老流氓' : '发言结束，开始投票'
+  }
   if (game.step === 'old-rogue-resolve') {
     if (game.settlementWindow?.status === 'candidate-decision') return '不结束，继续结算'
     if (game.settlementWindow?.effects.some((effect) => effect.id.includes(':old-rogue'))) return '关闭延迟死亡窗口'
-    return '发言结束，结算状态'
+    return '结算老流氓状态'
   }
   if (game.step === 'night-resolve') {
     if (game.settlementWindow?.status === 'candidate-decision') return '不结束，继续结算'
     if (game.settlementWindow?.status === 'awaiting-close') return '关闭结算窗口'
-    if (game.sheriffElectionPending) return '进入警长竞选（暂不结算）'
+    if (game.sheriffElectionPending) {
+      return game.suspendedNights.length
+        ? '回到警长竞选（暂不结算）'
+        : '进入警长竞选（暂不结算）'
+    }
     return '继续统一结算'
   }
   if (
@@ -1315,6 +1408,14 @@ const showRoundTable = computed(
       described-by="dual-game-error"
     />
 
+    <section v-else-if="game.step === 'day-speech'" class="resolution-card resolution-card--day">
+      <span class="resolution-icon" aria-hidden="true">言</span>
+      <div>
+        <strong>白天发言进行中</strong>
+        <p>{{ silenceNotice || '今天没有人被禁言。' }}</p>
+      </div>
+    </section>
+
     <section v-else-if="game.step === 'day-vote'" class="game-control" aria-label="记录放逐投票">
       <DualBallotBoard
         v-model="ballots"
@@ -1342,9 +1443,10 @@ const showRoundTable = computed(
         <path d="M45 5v13M45 72v13M5 45h13M72 45h13M17 17l9 9M64 64l9 9M73 17l-9 9M26 64l-9 9" />
       </svg>
       <span>请向全场宣布</span>
-      <strong>{{
-        dawnAnnouncement
-      }}</strong>
+      <template v-for="{ night, text, note } in dawnAnnouncements" :key="night">
+        <strong data-testid="dual-dawn-announcement">{{ text }}</strong>
+        <b v-if="note">{{ note }}</b>
+      </template>
       <small>现场不公开具体身份与死亡原因</small>
     </section>
 
@@ -1360,6 +1462,8 @@ const showRoundTable = computed(
         <p v-else>结算窗口已关闭，符合条件的下牌现已接替生效。</p>
       </div>
     </section>
+
+    <DualSelfExplode v-if="isSpeechTime" />
 
     <p v-if="error" id="dual-game-error" class="form-error" role="alert">{{ error }}</p>
 

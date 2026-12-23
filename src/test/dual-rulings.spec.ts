@@ -4,134 +4,21 @@ import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it } from 'vitest'
 import EndGamePanel from '@/components/dual/EndGamePanel.vue'
 import GodToolbox from '@/components/dual/GodToolbox.vue'
-import { firstDualBoardPreset } from '@/domain/dualBoardPresets'
-import type { DualMatchVariants, DualRoleId, DualSeatAssignment } from '@/domain/dualGame'
+import type { DualMatchVariants } from '@/domain/dualGame'
 import { renderVoteAnnouncement, renderVoteVoters } from '@/i18n'
 import { defaultDualConfig } from '@/mocks/dualBoard'
 import { useDualGameStore } from '@/stores/dualGame'
+import type { Assignments, Game } from '@/test/dualFixedBoard'
+import { configureFixed, fixedAssignments, playNight, readyFixed } from '@/test/dualFixedBoard'
 import { castVotes, exileByVote } from '@/test/dualVoteHelper'
 import { mountView } from '@/test/viewHarness'
 import DualGameView from '@/views/DualGameView.vue'
 import DualSetupView from '@/views/DualSetupView.vue'
 import DualSummaryView from '@/views/DualSummaryView.vue'
 
-type Assignments = Record<number, DualSeatAssignment>
-
-// 6 号（白痴 + 定序王子）是唯一的金宝宝。
-const fixedAssignments = (overrides: Assignments = {}): Assignments => ({
-  2: { upper: 'wolf', lower: 'crow' },
-  3: { upper: 'seer', lower: 'wolf_king' },
-  4: { upper: 'witch', lower: 'bomb' },
-  5: { upper: 'hunter', lower: 'gravedigger' },
-  6: { upper: 'idiot', lower: 'sequence_prince' },
-  7: { upper: 'hidden_wolf', lower: 'elder' },
-  ...overrides,
-})
-
 const doubleWolf: Assignments = {
   2: { upper: 'wolf', lower: 'wolf_king' },
   3: { upper: 'seer', lower: 'crow' },
-}
-
-const configureFixed = (variants: Partial<DualMatchVariants> = {}) => {
-  const game = useDualGameStore()
-  game.configure({
-    ...defaultDualConfig,
-    boardPresetId: firstDualBoardPreset.id,
-    cardCounts: { ...firstDualBoardPreset.cardCounts },
-    variants: {
-      ...defaultDualConfig.variants,
-      rolePriority: [...defaultDualConfig.variants.rolePriority],
-      ...variants,
-    },
-  })
-  return game
-}
-
-/** 固定板已完成首夜登记，停在第二夜开始前。 */
-const readyFixed = (
-  options: {
-    assignments?: Assignments
-    moderatorRole?: DualRoleId
-    dead?: string[]
-    variants?: Partial<DualMatchVariants>
-  } = {},
-) => {
-  const game = configureFixed(options.variants)
-  game.$patch({
-    assignments: fixedAssignments(options.assignments),
-    moderatorRole: options.moderatorRole ?? 'old_rogue',
-    goldBabyMarkers: [6],
-  })
-  expect(game.confirmIdentities()).toBe(true)
-  game.$patch({ round: 2, deadIdentityKeys: options.dead ?? [], sheriffElectionCompleted: true })
-  return game
-}
-
-type Game = ReturnType<typeof useDualGameStore>
-
-interface NightPlan {
-  wolf?: number | null
-  pierce?: boolean
-  charm?: number | null
-  save?: boolean
-  poison?: number | null
-}
-
-/** 按页面同样的 action 顺序走完一夜，停在统一结算前。 */
-const playNight = (game: Game, plan: NightPlan = {}, stopAt: string = 'night-resolve') => {
-  for (let guard = 0; guard < 40 && game.step !== stopAt; guard += 1) {
-    switch (game.step) {
-      case 'night-intro':
-        game.beginNight()
-        break
-      case 'elder':
-        game.confirmElderTarget(null)
-        break
-      case 'wolves':
-        game.confirmWolfTarget(game.hasActiveWolfTeam ? (plan.wolf ?? null) : null, plan.pierce)
-        break
-      case 'wolf-beauty-charm':
-        game.confirmWolfBeautyCharm(plan.charm ?? null)
-        break
-      case 'hidden-wolf-action':
-        game.confirmHiddenWolfTarget(null)
-        break
-      case 'witch-info':
-        if (game.isRoleActive('witch')) game.confirmWitchInfo()
-        else game.skipInactiveRole('witch')
-        break
-      case 'witch-save':
-        game.confirmWitchSave(plan.save ?? false)
-        break
-      case 'witch-poison':
-        game.confirmWitchPoison(plan.poison ?? null)
-        break
-      case 'hunter-check':
-        if (game.isRoleActive('hunter')) game.confirmHunterCheck()
-        else game.skipInactiveRole('hunter')
-        break
-      case 'wolf-king-check':
-        game.confirmFixedNightStep('wolf-king-status')
-        break
-      case 'crow':
-        game.confirmCrowTarget(null)
-        break
-      case 'gravedigger':
-        game.confirmGravediggerInfo()
-        break
-      case 'seer':
-        if (game.isRoleActive('seer')) game.confirmSeerTarget(1)
-        else game.skipInactiveRole('seer')
-        break
-      case 'seer-result':
-        game.acknowledgeSeerResult()
-        break
-      default:
-        throw new Error(`playNight cannot handle step ${game.step}`)
-    }
-  }
-  expect(game.step).toBe(stopAt)
 }
 
 const pendingKeys = (game: Game) =>
@@ -169,7 +56,7 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
       game.continueSettlement()
       game.closeSettlementWindow()
       game.confirmDawn()
-      expect(game.step).toBe('day-vote')
+      expect(game.step).toBe('day-speech')
       expect(game.currentVictoryCandidate).toBeNull()
       expect(game.decisiveVictory?.winner).toBe('wolf')
 
@@ -182,7 +69,7 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
       expect(game.endGame('good')).toBe(false)
 
       expect(game.undo()).toBe(true)
-      expect(game.step).toBe('day-vote')
+      expect(game.step).toBe('day-speech')
       expect(game.result).toBeNull()
       expect(game.decisiveVictory?.winner).toBe('wolf')
     })
@@ -321,7 +208,7 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
       expect(game.activeIdentityBySeat(5)).toBeNull()
 
       expect(game.closeSettlementWindow()).toBe(true)
-      expect(game.step).toBe('day-vote')
+      expect(game.step).toBe('day-speech')
       expect(game.activeIdentityBySeat(5)).toEqual({ slot: 'lower', roleId: 'gravedigger' })
     })
 
@@ -408,7 +295,7 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
       expect(game.step).toBe('bomb-resolve')
       expect(pendingKeys(game)).toEqual(['3:upper'])
       game.closeSettlementWindow()
-      expect(game.step).toBe('day-vote')
+      expect(game.step).toBe('day-speech')
     })
 
     it('先爆炸时，炸弹结算关闭后才轮到猎人开枪', () => {
@@ -421,7 +308,7 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
       expect(game.activeIdentityBySeat(3)?.slot).toBe('lower')
       game.confirmDeathShot(null)
       expect(game.closeSettlementWindow()).toBe(true)
-      expect(game.step).toBe('day-vote')
+      expect(game.step).toBe('day-speech')
     })
 
     it('顺序决定谁先达成胜利', () => {
@@ -638,7 +525,7 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
       expect(game.step).toBe('death-shot')
       expect(game.confirmDeathShot(null)).toBe(true)
       expect(game.closeSettlementWindow()).toBe(true)
-      expect(game.step).toBe('day-vote')
+      expect(game.step).toBe('day-speech')
     })
 
     it('放逐结算进行中判死，等当前窗口关闭时接着处理', () => {
@@ -668,7 +555,7 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
       beauty.adminUpdateIdentity(2, 'upper', 'wolf_beauty', false, true)
       expect(pendingKeys(beauty)).toEqual(['4:upper'])
       expect(beauty.closeSettlementWindow()).toBe(true)
-      expect(beauty.step).toBe('day-vote')
+      expect(beauty.step).toBe('day-speech')
 
       setActivePinia(createPinia())
       const hunter = readyFixed()
@@ -880,6 +767,7 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
       const game = readyFixed({ dead: ['3:upper', '5:upper'] })
       game.$patch({ step: 'dawn' })
       game.confirmDawn()
+      game.confirmDaySpeeches()
       exileByVote(game, 2)
       game.closeSettlementWindow()
       game.beginNextRound()
@@ -889,6 +777,7 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
       game.resolveNight()
       game.closeSettlementWindow()
       game.confirmDawn()
+      game.confirmDaySpeeches()
       castVotes(game, {})
       game.confirmVoteResult()
       game.beginNextRound()

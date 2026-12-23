@@ -29,6 +29,7 @@ export type DualWinner = DualCamp | 'third-party' | 'draw'
 export type DualRoleCategory = 'civilian' | 'divine' | 'wolf'
 export type DualAbilityId =
   | 'wolf-team-action'
+  | 'self-explode'
   | 'hidden-wolf-action'
   | 'hidden-wolf-learn-role'
   | 'wolf-beauty-charm'
@@ -95,6 +96,13 @@ export interface DualMatchVariantDraft {
   sheriffElection: boolean
   /** When seats 2–7 all run, nobody can vote: hold the speeches anyway, or announce it at once. */
   sheriffSpeechesWhenAllRun: boolean
+  /**
+   * A gun card attacked on one night and poisoned on a later one, before the first night was
+   * settled: may it still shoot? Being attacked and poisoned on the same night never allows it.
+   */
+  laterNightPoisonAllowsShot: boolean
+  /** Whether a silence still applies the next day when the election was cut short. */
+  silenceCarriesOver: boolean
 }
 
 export interface DualMatchVariants extends Omit<DualMatchVariantDraft, 'bombDeathAllowsSkills'> {
@@ -157,6 +165,7 @@ export const dualGameSteps = [
   'dawn',
   'dawn-shots',
   'bomb-resolve',
+  'day-speech',
   'old-rogue-resolve',
   'day-vote',
   'vote-result',
@@ -197,6 +206,8 @@ export interface DualIdentityDeath {
   slot: DualIdentitySlot
   roleId: DualRoleId
   source: 'wolf' | 'poison' | 'exile' | 'shot' | 'bomb' | 'charm' | 'admin'
+  /** The night this death belongs to, when several nights were settled together. */
+  night?: number
 }
 
 export interface DualGameResult {
@@ -211,7 +222,7 @@ export type DualGameResultReason =
   | { code: 'moderator-decision' }
   | {
       code: 'all-wolves-dead'
-      effectType: 'wolf-attack' | 'poison' | 'exile' | 'shot' | 'bomb' | 'charm'
+      effectType: 'wolf-attack' | 'poison' | 'exile' | 'shot' | 'bomb' | 'charm' | 'self-explode'
     }
   | {
       code: 'all-gold-babies-dead'

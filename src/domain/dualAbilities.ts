@@ -2,7 +2,7 @@ import type { DualAbilityId } from '@/domain/dualGame'
 
 export interface DualAbilityDefinition {
   id: DualAbilityId
-  trigger: 'night-action' | 'death' | 'passive'
+  trigger: 'night-action' | 'speech' | 'death' | 'passive'
   targetPolicyId: string | null
   resolverId: string
 }
@@ -13,6 +13,12 @@ export const dualAbilityRegistry = {
     trigger: 'night-action',
     targetPolicyId: 'all-active-identities',
     resolverId: 'resolve-wolf-team-action',
+  },
+  'self-explode': {
+    id: 'self-explode',
+    trigger: 'speech',
+    targetPolicyId: null,
+    resolverId: 'resolve-self-explode',
   },
   'hidden-wolf-action': {
     id: 'hidden-wolf-action',

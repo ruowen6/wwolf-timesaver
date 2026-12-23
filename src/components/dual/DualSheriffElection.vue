@@ -18,6 +18,10 @@ const onPkStage = computed(() => election.value.pkSeats.length > 0)
 const seatViewsWith = (view: (seat: number) => Omit<SeatView, 'number'>) =>
   game.seats.map((number): SeatView => {
     if (!game.activeIdentityBySeat(number)) return { number, dead: true }
+    // Her lower card counts as not activated until the election is over.
+    if (election.value.explodedSeats.includes(number)) {
+      return { number, statusLabel: '已自爆', unavailableReason: '自爆后不再参加竞选和投票' }
+    }
     if (number === 1) return { number, statusLabel: '不参与', unavailableReason: '上帝不参选、不投票' }
     return { number, ...view(number) }
   })
@@ -76,7 +80,13 @@ const announcement = computed(() =>
       <span class="resolution-icon" aria-hidden="true">PK</span>
       <div>
         <strong>{{ game.sheriffCandidateSeats.map((seat) => `${seat} 号`).join('、') }}在 PK 台上</strong>
-        <p>不能再退水，也不能投票。其她玩家都可以投票，包括已经退水的玩家。</p>
+        <p>
+          不能再退水，也不能投票。其她玩家都可以投票，包括已经退水的玩家{{
+            election.explodedSeats.length
+              ? `；自爆的 ${election.explodedSeats.join('、')} 号除外`
+              : ''
+          }}。
+        </p>
       </div>
     </div>
 

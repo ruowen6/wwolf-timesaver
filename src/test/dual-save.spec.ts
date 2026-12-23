@@ -50,6 +50,7 @@ const playToFirstVote = (game: Game) => {
   electSheriff(game, 4)
   game.closeSettlementWindow()
   game.confirmDawn()
+  game.confirmDaySpeeches()
   expect(game.step).toBe('day-vote')
 }
 

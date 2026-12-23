@@ -60,7 +60,7 @@ const zhCNEvents = {
   'night-step-confirmed': { title: '夜间步骤', message: '{step}已确认；行动身份：{actors}。' },
   'settlement-effect-resolved': {
     title: '效果结算',
-    message: '{effect}命中{targets}：{status}；死因：{causes}。',
+    message: '{night}{effect}命中{targets}：{status}；死因：{causes}。',
   },
   'victory-candidate': { title: '候选胜负', message: '检测到{winner}候选胜利：{reason}' },
   'victory-decision': { title: '胜负判断', message: '上帝选择{decision}：{reason}' },
@@ -80,7 +80,7 @@ const zhCNEvents = {
     title: '死亡开枪',
     message: '{actor}选择{decision}{target}。',
   },
-  'dawn-announced': { title: '天亮公布', message: '本夜死亡身份：{identities}。' },
+  'dawn-announced': { title: '天亮公布', message: '{night}死亡身份：{identities}{lastWords}。' },
   'day-vote-recorded': {
     title: '放逐投票',
     message: '{stage}：{totals}弃票：{abstained}。{announcement}。',
@@ -102,6 +102,18 @@ const zhCNEvents = {
   'bomb-detonated': {
     title: '炸弹引爆',
     message: '{actor}的炸弹命中{targets}。',
+  },
+  'self-exploded': {
+    title: '狼人自爆',
+    message: '{actor}在{during}自爆，立即入夜；{hint}。',
+  },
+  'silence-carried-over': {
+    title: '禁言顺延',
+    message: '竞选因自爆中断，{seats}号的禁言顺延到第{round}天。',
+  },
+  'old-rogue-postponed': {
+    title: '老流氓死亡顺延',
+    message: '当天发言被自爆打断，{actor}（{cause}）顺延到第{round}天发言后死亡。',
   },
   'old-rogue-delayed': {
     title: '老流氓延迟死亡',
@@ -184,7 +196,7 @@ const enEvents = {
   },
   'settlement-effect-resolved': {
     title: 'Effect settlement',
-    message: '{effect} hit {targets}: {status}; causes: {causes}.',
+    message: '{night}{effect} hit {targets}: {status}; causes: {causes}.',
   },
   'victory-candidate': {
     title: 'Candidate victory',
@@ -216,7 +228,10 @@ const enEvents = {
     title: 'Death shot',
     message: '{actor} chose to {decision}{target}.',
   },
-  'dawn-announced': { title: 'Dawn', message: 'Identities that died tonight: {identities}.' },
+  'dawn-announced': {
+    title: 'Dawn',
+    message: 'Identities that died {night}: {identities}{lastWords}.',
+  },
   'day-vote-recorded': {
     title: 'Exile vote',
     message: '{stage}: {totals}Abstained: {abstained}. {announcement}.',
@@ -244,6 +259,20 @@ const enEvents = {
   'bomb-detonated': {
     title: 'Bomb detonated',
     message: "{actor}'s bomb hit {targets}.",
+  },
+  'self-exploded': {
+    title: 'Self-explosion',
+    message: '{actor} self-exploded during {during} and night fell at once; {hint}.',
+  },
+  'silence-carried-over': {
+    title: 'Silence carried over',
+    message:
+      'A self-explosion interrupted the election, so the silence on seats {seats} moves to day {round}.',
+  },
+  'old-rogue-postponed': {
+    title: 'Old Rogue death postponed',
+    message:
+      'A self-explosion cut the speeches short; {actor} ({cause}) now dies after speeches on day {round}.',
   },
   'old-rogue-delayed': {
     title: 'Old Rogue delayed death',
@@ -285,7 +314,7 @@ export const localeMessages = {
       bombSkillSuppress: '埋没',
       bombSkillKeep: '保留',
       sheriffRulesName: '警长竞选',
-      sheriffRulesDescription: '竞选与全部上警的处理',
+      sheriffRulesDescription: '竞选、全部上警，以及竞选中自爆后的处理',
       sheriffElectionRuleTitle: '本局是否有警长竞选？',
       sheriffElectionRuleDescription: '首夜行动收齐后先竞选警长，再结算并公布夜间死亡',
       sheriffElectionOn: '有',
@@ -295,6 +324,16 @@ export const localeMessages = {
         '2–7 号全部上警时没有人能投票，本局没有警长；保留则先依次发言，再宣布结果',
       sheriffAllRunSpeeches: '保留发言',
       sheriffAllRunSkip: '直接宣布',
+      laterPoisonRuleTitle: '枪牌首夜被刀、第二夜又中毒，能否开枪？',
+      laterPoisonRuleDescription:
+        '竞选中有人自爆，首夜推迟结算时才会出现；同一夜又刀又毒始终不能开枪',
+      laterPoisonShotForbidden: '不能',
+      laterPoisonShotAllowed: '可以',
+      silenceCarryRuleTitle: '第一天因竞选中自爆结束，首夜的禁言是否顺延？',
+      silenceCarryRuleDescription:
+        '顺延则第二天与次夜被禁言的玩家一起生效；白天发言开始后才自爆的，不顺延',
+      silenceCarryOn: '顺延',
+      silenceCarryOff: '不顺延',
       endGameTitle: '结束本局',
       endGameRuling: '系统裁定',
       endGameHint: '选择获胜方后立即结束；点错可按“上一步”撤回。',
@@ -331,7 +370,8 @@ export const localeMessages = {
       bombSkillSuppress: 'Suppress',
       bombSkillKeep: 'Keep',
       sheriffRulesName: 'Sheriff election',
-      sheriffRulesDescription: 'The election, and what happens when everyone runs',
+      sheriffRulesDescription:
+        'The election, what happens when everyone runs, and after a self-explosion',
       sheriffElectionRuleTitle: 'Is there a sheriff election?',
       sheriffElectionRuleDescription:
         'Held after the first night’s actions, before its deaths are settled and announced',
@@ -342,6 +382,16 @@ export const localeMessages = {
         'When seats 2–7 all run nobody can vote, so there is no sheriff. Speeches can still be held first',
       sheriffAllRunSpeeches: 'Keep speeches',
       sheriffAllRunSkip: 'Announce at once',
+      laterPoisonRuleTitle: 'Attacked one night and poisoned the next: may a gun card shoot?',
+      laterPoisonRuleDescription:
+        'Only matters when a self-explosion during the election delayed the first night’s settlement. Attacked and poisoned on the same night, it never shoots',
+      laterPoisonShotForbidden: 'No',
+      laterPoisonShotAllowed: 'Yes',
+      silenceCarryRuleTitle: 'Does the first night’s silence carry over after an election explosion?',
+      silenceCarryRuleDescription:
+        'If so, it applies on day 2 together with the next night’s silence. An explosion after the day’s speeches have started never carries it over',
+      silenceCarryOn: 'Carry over',
+      silenceCarryOff: 'Drop it',
       endGameTitle: 'End the game',
       endGameRuling: 'System ruling',
       endGameHint: 'Choosing a winner ends the game at once. Use Back to undo a mistake.',
@@ -370,6 +420,9 @@ export const renderWinner = (winner: DualWinner, locale: SupportedLocale): strin
     'third-party': locale === 'zh-CN' ? '第三方胜利' : 'Third party wins',
     draw: locale === 'zh-CN' ? '本局平局' : 'Draw',
   })[winner]
+
+export const renderNightName = (night: number, locale: SupportedLocale): string =>
+  locale === 'zh-CN' ? (night === 1 ? '首夜' : `第 ${night} 夜`) : `night ${night}`
 
 /** Who voted for one target, for example 「2号、3号（警长 1.5 票）、乌鸦 +1 票」. */
 export const renderVoteVoters = (total: DualVoteTotal, locale: SupportedLocale): string => {
@@ -428,12 +481,20 @@ const renderSheriffReason = (
       return zh
         ? '所有人都上警，没有人能投票，本局没有警长'
         : 'Everyone ran, so nobody can vote; there is no sheriff'
+    case 'no-voters-left':
+      return zh
+        ? '没有人能投票，本局没有警长'
+        : 'Nobody is left who can vote; there is no sheriff'
     case 'all-abstained':
       return zh ? '全员弃票，本局没有警长' : 'Everyone abstained; there is no sheriff'
     case 'tied-again':
       return zh
         ? '再次平票，警徽流失，本局没有警长'
         : 'Tied again; the badge is lost and there is no sheriff'
+    case 'badge-swallowed':
+      return zh
+        ? '竞选中两名狼人先后自爆，警徽被吞，本局没有警长'
+        : 'Two wolves self-exploded during the election; the badge is destroyed and there is no sheriff'
   }
 }
 
@@ -479,6 +540,7 @@ export const renderGameResultReason = (
     shot: locale === 'zh-CN' ? '枪击' : 'shot',
     bomb: locale === 'zh-CN' ? '炸弹' : 'bomb',
     charm: locale === 'zh-CN' ? '魅惑连带' : 'charm link',
+    'self-explode': locale === 'zh-CN' ? '自爆' : 'self-explosion',
   }
   switch (reason.code) {
     case 'manual-mock-complete':
@@ -519,6 +581,7 @@ const eventParams = (
   const identities = (ids: string[]) => list(ids.map(identity), locale, context)
   const seatList = (seats: number[]) => list(seats.map(String), locale, context)
   const local = (zh: string, en: string) => (locale === 'zh-CN' ? zh : en)
+  const nightName = (night: number) => renderNightName(night, locale)
   const voteCountParams = (count: DualVoteCount) => ({
     stage:
       count.stage === 'pk' ? local('PK 重投', 'Tie-break vote') : local('第一次投票', 'First vote'),
@@ -657,6 +720,9 @@ const eventParams = (
       return { step: event.payload.stepId, actors: identities(event.payload.actorIdentityIds) }
     case 'settlement-effect-resolved':
       return {
+        night: event.payload.night
+          ? local(`${nightName(event.payload.night)}的`, `[${nightName(event.payload.night)}] `)
+          : '',
         effect: local(
           {
             'wolf-attack': '狼刀',
@@ -670,9 +736,13 @@ const eventParams = (
         ),
         targets: identities(event.payload.targetIdentityIds),
         status: local(
-          { prevented: '已阻止', 'pending-death': '进入待死亡', 'additional-cause': '追加死因' }[
-            event.payload.status
-          ],
+          {
+            prevented: '已阻止',
+            'pending-death': '进入待死亡',
+            'additional-cause': '追加死因',
+            'dying-earlier': '这张牌已按更早的一夜死亡',
+            'no-effect': '这张牌此前已经死亡，落空',
+          }[event.payload.status],
           event.payload.status,
         ),
         causes: list([...event.payload.deathCauses], locale, context),
@@ -741,8 +811,19 @@ const eventParams = (
           : local('放弃开枪', 'skip the shot'),
         target: event.payload.targetIdentityId ? identity(event.payload.targetIdentityId) : '',
       }
-    case 'dawn-announced':
-      return { identities: identities(event.payload.deadIdentityIds) }
+    case 'dawn-announced': {
+      const { deadIdentityIds, night, lastWords } = event.payload
+      return {
+        identities: identities(deadIdentityIds),
+        night: night ? local(nightName(night), `on ${nightName(night)}`) : local('本夜', 'tonight'),
+        lastWords:
+          night && deadIdentityIds.length
+            ? lastWords
+              ? local('（有遗言）', ' (with last words)')
+              : local('（没有遗言）', ' (no last words)')
+            : '',
+      }
+    }
     case 'day-vote-recorded':
       return {
         ...voteCountParams(event.payload),
@@ -792,6 +873,24 @@ const eventParams = (
         actor: identity(event.payload.actorIdentityId),
         targets: identities(event.payload.targetIdentityIds),
       }
+    case 'self-exploded':
+      return {
+        actor: identity(event.payload.actorIdentityId),
+        during:
+          event.payload.during === 'sheriff-election'
+            ? local('警长竞选发言时', 'the sheriff election speeches')
+            : local('白天发言时', 'the day speeches'),
+        hint:
+          event.payload.knifeHintSeat === null
+            ? local('没有指刀', 'no target was suggested to the wolves')
+            : local(
+                `指刀 ${event.payload.knifeHintSeat} 号`,
+                `seat ${event.payload.knifeHintSeat} was suggested to the wolves`,
+              ),
+      }
+    case 'silence-carried-over':
+      return { seats: seatList(event.payload.seats), round: event.payload.appliesOnRound }
+    case 'old-rogue-postponed':
     case 'old-rogue-delayed':
       return {
         actor: identity(event.payload.actorIdentityId),

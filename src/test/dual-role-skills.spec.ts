@@ -32,7 +32,7 @@ describe('双身份实际角色技能', () => {
     game.$patch({ step: 'elder' })
 
     expect(game.confirmElderTarget(4)).toBe(true)
-    expect(game.silencedSeatForToday).toBe(4)
+    expect(game.silencedSeatsForToday).toEqual([4])
     game.$patch({ step: 'elder', round: 2 })
     expect(game.confirmElderTarget(4)).toBe(false)
     expect(game.confirmElderTarget(5)).toBe(true)
@@ -205,6 +205,8 @@ describe('双身份实际角色技能', () => {
     expect(game.activeIdentityBySeat(5)?.roleId).toBe('old_rogue')
 
     game.confirmDawn()
+    expect(game.step).toBe('day-speech')
+    game.confirmDaySpeeches()
     expect(game.step).toBe('old-rogue-resolve')
     game.resolveDueOldRogueDeaths()
     expect(game.settlementWindow?.pendingDeaths).toEqual([
@@ -242,6 +244,7 @@ describe('双身份实际角色技能', () => {
     expect(game.closeSettlementWindow()).toBe(true)
     expect(game.activeIdentityBySeat(5)?.roleId).toBe('old_rogue')
     expect(game.confirmDawn()).toBe(true)
+    expect(game.confirmDaySpeeches()).toBe(true)
     expect(game.step).toBe('old-rogue-resolve')
     expect(game.activeIdentityBySeat(5)?.roleId).toBe('old_rogue')
     expect(game.resolveDueOldRogueDeaths()).toBe(true)

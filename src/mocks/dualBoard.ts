@@ -38,6 +38,8 @@ export const defaultDualConfig: DualGameConfig = {
     bombDeathAllowsSkills: false,
     sheriffElection: true,
     sheriffSpeechesWhenAllRun: true,
+    laterNightPoisonAllowsShot: false,
+    silenceCarriesOver: true,
   },
 }
 

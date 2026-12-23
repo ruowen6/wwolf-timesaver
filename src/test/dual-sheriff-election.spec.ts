@@ -273,17 +273,6 @@ describe('警长竞选规则', () => {
     expect(game.events.some((event) => event.type.startsWith('sheriff-'))).toBe(false)
   })
 
-  it('为自爆留出余地：竞选被夜晚打断后，下一次夜间收齐会回到原来的阶段', () => {
-    const game = startElection()
-    game.confirmSheriffSignup([2, 3, 4])
-    game.withdrawSheriffCandidates([4])
-    const election = plain(game.sheriffElection)
-    game.$patch({ round: 2, step: 'night-resolve' })
-    game.resolveNight()
-    expect(game.step).toBe('sheriff-election')
-    expect(plain(game.sheriffElection)).toEqual(election)
-  })
-
   it('Super Admin 在竞选中判死：彻底出局的人不再参选；当选后被判死的要移交警徽', () => {
     const removed = startElection()
     removed.confirmSheriffSignup([2, 3])
