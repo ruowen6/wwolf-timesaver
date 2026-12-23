@@ -34,7 +34,8 @@ export const defaultDualConfig: DualGameConfig = {
     witchFirstNightSelfSave: true,
     witchLaterSelfSave: false,
     witchCanUseBothPotions: false,
-    bombDeathAllowsShot: false,
+    bombBeforeDawnShots: false,
+    bombDeathAllowsSkills: false,
   },
 }
 

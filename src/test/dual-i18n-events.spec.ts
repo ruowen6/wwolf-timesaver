@@ -90,8 +90,9 @@ describe('双身份本地化与结构化存档', () => {
         witchFirstNightSelfSave: true,
         witchLaterSelfSave: false,
         witchCanUseBothPotions: false,
-        bombDeathAllowsShot: null,
+        bombBeforeDawnShots: false,
+        bombDeathAllowsSkills: null,
       }),
-    ).toThrow(/bombDeathAllowsShot/)
+    ).toThrow(/bombDeathAllowsSkills/)
   })
 })

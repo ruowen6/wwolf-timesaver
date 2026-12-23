@@ -26,7 +26,6 @@ const roleCounts = reactive<Record<DualRoleId, number>>({
 const rules = reactive<DualMatchVariantDraft>({
   ...game.config.variants,
   rolePriority: [...game.config.variants.rolePriority],
-  bombDeathAllowsShot: null,
 })
 const showConfirm = ref(false)
 const participantOptions = [7]
@@ -74,7 +73,7 @@ const configurationErrors = computed(() => {
   }
   if (!wolfTotal.value) errors.push('至少需要 1 张狼人阵营身份')
   if (rules.goldBabyLimit < 1) errors.push('金宝宝上限不能小于 1')
-  if (rules.bombDeathAllowsShot === null) errors.push(ui.bombShotRuleRequired)
+  if (rules.bombDeathAllowsSkills === null) errors.push(ui.bombSkillRuleRequired)
   return errors
 })
 const canConfirm = computed(() => configurationErrors.value.length === 0)
@@ -98,7 +97,7 @@ const groupCount = (roleIds: DualRoleId[]) =>
 const setBoolean = (
   key: keyof Omit<
     DualMatchVariantDraft,
-    'goldBabyLimit' | 'rolePriority' | 'bombDeathAllowsShot'
+    'goldBabyLimit' | 'rolePriority' | 'bombDeathAllowsSkills'
   >,
   value: boolean,
 ) => {
@@ -276,7 +275,7 @@ const confirmSetup = async () => {
             <div class="rule-row">
               <div>
                 <strong>双狼刀穿</strong
-                ><small>生效玩家同时持两张狼牌时，狼刀连续击穿目标两张牌</small>
+                ><small>有双狼玩家参与狼刀时，上帝可在选定目标后选择是否同时刀死上下牌</small>
               </div>
               <div class="segment-control" role="group" aria-label="双狼刀穿">
                 <button
@@ -397,7 +396,7 @@ const confirmSetup = async () => {
           <summary>
             <span class="rule-role-mark rule-role-mark--global">双</span>
             <span><strong>双身份全局</strong><small>金宝宝与身份放置</small></span>
-            <b>3 项</b>
+            <b>4 项</b>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5" /></svg>
           </summary>
           <div class="rule-list">
@@ -438,27 +437,53 @@ const confirmSetup = async () => {
             </div>
             <div class="rule-row">
               <div>
-                <strong>{{ ui.bombShotRuleTitle }}</strong
-                ><small>{{ ui.bombShotRuleDescription }}</small>
+                <strong>{{ ui.dawnOrderRuleTitle }}</strong
+                ><small>{{ ui.dawnOrderRuleDescription }}</small>
+              </div>
+              <div class="segment-control" role="group" :aria-label="ui.dawnOrderRuleTitle">
+                <button
+                  type="button"
+                  data-testid="dawn-shot-first"
+                  :class="{ active: !rules.bombBeforeDawnShots }"
+                  @click="setBoolean('bombBeforeDawnShots', false)"
+                >
+                  {{ ui.dawnOrderShotFirst }}
+                </button>
+                <button
+                  type="button"
+                  data-testid="dawn-bomb-first"
+                  :class="{ active: rules.bombBeforeDawnShots }"
+                  @click="setBoolean('bombBeforeDawnShots', true)"
+                >
+                  {{ ui.dawnOrderBombFirst }}
+                </button>
+              </div>
+            </div>
+            <div class="rule-row">
+              <div>
+                <strong>{{ ui.bombSkillRuleTitle }}</strong
+                ><small>{{ ui.bombSkillRuleDescription }}</small>
               </div>
               <div
                 class="segment-control"
                 role="group"
-                :aria-label="ui.bombShotRuleAria"
+                :aria-label="ui.bombSkillRuleTitle"
               >
                 <button
                   type="button"
-                  :class="{ active: rules.bombDeathAllowsShot === true }"
-                  @click="rules.bombDeathAllowsShot = true"
+                  data-testid="bomb-skills-suppress"
+                  :class="{ active: rules.bombDeathAllowsSkills === false }"
+                  @click="rules.bombDeathAllowsSkills = false"
                 >
-                  {{ ui.allow }}
+                  {{ ui.bombSkillSuppress }}
                 </button>
                 <button
                   type="button"
-                  :class="{ active: rules.bombDeathAllowsShot === false }"
-                  @click="rules.bombDeathAllowsShot = false"
+                  data-testid="bomb-skills-keep"
+                  :class="{ active: rules.bombDeathAllowsSkills === true }"
+                  @click="rules.bombDeathAllowsSkills = true"
                 >
-                  {{ ui.forbid }}
+                  {{ ui.bombSkillKeep }}
                 </button>
               </div>
             </div>

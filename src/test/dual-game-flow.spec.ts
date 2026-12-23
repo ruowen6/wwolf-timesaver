@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { firstDualBoardPreset } from '@/domain/dualBoardPresets'
 import { defaultDualConfig } from '@/mocks/dualBoard'
 import { useDualGameStore } from '@/stores/dualGame'
+import { exileByVote } from '@/test/dualVoteHelper'
 import { mountView } from '@/test/viewHarness'
 import DualGameView from '@/views/DualGameView.vue'
 import DualSetupView from '@/views/DualSetupView.vue'
@@ -53,9 +54,9 @@ describe('双身份游戏 Mock', () => {
     expect(wrapper.find('[data-dual-role-card="crow"]').exists()).toBe(true)
     expect(wrapper.find('[data-dual-role-card="old_rogue"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="confirm-dual-setup"]').text()).toContain('开始游戏')
-    expect(wrapper.get('[data-testid="confirm-dual-setup"]').attributes('disabled')).toBeDefined()
-
-    await wrapper.get('[aria-label="炸弹死亡是否允许开枪"] button:last-child').trigger('click')
+    expect(
+      wrapper.get('[data-testid="confirm-dual-setup"]').attributes('disabled'),
+    ).toBeUndefined()
 
     await wrapper.get('[data-testid="confirm-dual-setup"]').trigger('click')
     await nextTick()
@@ -114,7 +115,7 @@ describe('双身份游戏 Mock', () => {
     wrapper.unmount()
   })
 
-  it('白天放逐可以切换为平票记录，并选择多名同票玩家进入 PK', async () => {
+  it('点击玩家逐票录入，唱票页显示票数，平票后进入 PK', async () => {
     const { wrapper } = await mountView(DualGameView, '/dual/game', () => {
       const game = useDualGameStore()
       configureDefault(game)
@@ -123,11 +124,44 @@ describe('双身份游戏 Mock', () => {
     })
     const game = useDualGameStore()
 
-    await wrapper.get('[data-testid="dual-record-tie"]').trigger('click')
-    expect(wrapper.text()).toContain('选择所有同票玩家')
-    await wrapper.get('[data-identity-key="2:upper"]').trigger('click')
-    await wrapper.get('[data-identity-key="4:upper"]').trigger('click')
-    await wrapper.get('[data-testid="dual-continue"]').trigger('click')
+    const continueButton = () => wrapper.get('[data-testid="dual-continue"]')
+    const chooseTarget = async (target: string) => {
+      document.body.querySelector<HTMLButtonElement>(`[data-ballot-target="${target}"]`)!.click()
+      await nextTick()
+    }
+    const menuTitle = () =>
+      document.body.querySelector('[data-testid="dual-ballot-menu"] strong')?.textContent
+
+    expect(continueButton().attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-seat="3"]').trigger('click')
+    expect(menuTitle()).toBe('3 号投给谁？')
+    await chooseTarget('2')
+    expect(menuTitle()).toBe('4 号投给谁？')
+    await chooseTarget('2')
+    await chooseTarget('4')
+    await chooseTarget('4')
+    await chooseTarget('abstain')
+    expect(menuTitle()).toBe('1 号投给谁？')
+    document.body.querySelector<HTMLElement>('.ballot-backdrop')!.dispatchEvent(
+      new MouseEvent('mousedown'),
+    )
+    await nextTick()
+    expect(wrapper.get('[data-seat="3"]').text()).toContain('投 2号')
+    await wrapper.get('[data-testid="dual-abstain-rest"]').trigger('click')
+    await continueButton().trigger('click')
+
+    expect(game.step).toBe('vote-result')
+    expect(wrapper.get('[data-testid="dual-vote-announcement"]').text()).toBe(
+      '2 号、4 号各 2 票平票，进入 PK',
+    )
+    expect(wrapper.get('[data-vote-target="2"]').text()).toContain('（3号、4号）')
+    expect(wrapper.get('[data-testid="dual-vote-abstained"]').text()).toBe('弃票：1号、2号、7号')
+
+    await wrapper.get('[data-testid="dual-undo"]').trigger('click')
+    expect(game.step).toBe('day-vote')
+    expect(wrapper.get('[data-seat="5"]').text()).toContain('投 4号')
+    await continueButton().trigger('click')
+    await continueButton().trigger('click')
 
     expect(game.dayVoteTieCount).toBe(1)
     expect(game.dayVoteTieCandidateSeats).toEqual([2, 4])
@@ -467,20 +501,20 @@ describe('双身份游戏 Mock', () => {
     expect(game.activeWolfSeats).toContain(1)
 
     game.$patch({ step: 'day-vote' })
-    game.confirmExile(2)
+    exileByVote(game, 2)
     expect(game.result).toBeNull()
     expect(game.identityLifecycle(2, 'upper')).toBe('pending-death')
     game.closeSettlementWindow()
 
     game.$patch({ step: 'day-vote' })
-    game.confirmExile(1)
+    exileByVote(game, 1)
     expect(game.currentVictoryCandidate?.winner).toBe('good')
     expect(game.result).toBeNull()
     expect(game.deadIdentityKeys).not.toContain('1:god')
     await nextTick()
     expect(wrapper.text()).toContain('候选胜负')
 
-    await wrapper.get('[data-testid="dual-judge-game-over"]').trigger('click')
+    await wrapper.get('[data-testid="dual-end-good"]').trigger('click')
     expect(game.deadIdentityKeys).toContain('1:god')
     expect(game.result?.winner).toBe('good')
     wrapper.unmount()

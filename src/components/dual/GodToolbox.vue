@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AppButton from '@/components/common/AppButton.vue'
-import { dualRoleOrder } from '@/domain/dualCards'
-import type { DualPlayerIdentitySlot, DualRoleId } from '@/domain/dualGame'
+import EndGamePanel from '@/components/dual/EndGamePanel.vue'
+import { cardHasDeathSkill, dualRoleOrder } from '@/domain/dualCards'
+import type { DualIdentitySlot, DualPlayerIdentitySlot, DualRoleId } from '@/domain/dualGame'
 import { dualRoleById } from '@/presentation/dualCards'
 import { useDualGameStore } from '@/stores/dualGame'
 
@@ -11,7 +12,19 @@ const adminSeat = ref(1)
 const adminSlot = ref<DualPlayerIdentitySlot>('upper')
 const adminRole = ref<DualRoleId>('villager')
 const adminAlive = ref(true)
+const adminAllowsDeathSkill = ref<boolean | null>(null)
 const adminNotice = ref('')
+const toolboxOpen = ref(false)
+const adminIdentitySlot = computed<DualIdentitySlot>(() =>
+  adminSeat.value === 1 ? 'god' : adminSlot.value,
+)
+/** Asked every time a living card with a death skill is about to be marked dead. */
+const asksDeathSkill = computed(
+  () =>
+    !adminAlive.value &&
+    cardHasDeathSkill(adminRole.value) &&
+    !game.isIdentityDead(adminSeat.value, adminIdentitySlot.value),
+)
 const customMinutes = ref(2)
 const customSeconds = ref(0)
 const timerState = ref<'running' | 'paused' | 'finished' | null>(null)
@@ -90,12 +103,41 @@ const closeTimer = () => {
   flashing.value = false
 }
 
+// Start from the card as it stands, so marking it dead does not also change its role.
+watch(
+  [adminSeat, adminIdentitySlot],
+  ([seat, slot]) => {
+    const roleId = slot === 'god' ? game.moderatorRole : game.assignments[seat]?.[slot]
+    adminRole.value = roleId ?? 'villager'
+    adminAlive.value = !game.isIdentityDead(seat, slot)
+  },
+  { immediate: true },
+)
+watch([adminSeat, adminIdentitySlot, adminRole, adminAlive], () => {
+  adminAllowsDeathSkill.value = null
+})
+watch(toolboxOpen, (open) => {
+  if (open) adminNotice.value = ''
+})
+
 const applyAdminChange = () => {
-  if (!game.adminUpdateIdentity(adminSeat.value, adminSlot.value, adminRole.value, adminAlive.value)) {
+  const stepBefore = game.step
+  if (
+    !game.adminUpdateIdentity(
+      adminSeat.value,
+      adminSlot.value,
+      adminRole.value,
+      adminAlive.value,
+      adminAllowsDeathSkill.value ?? false,
+    )
+  ) {
     adminNotice.value = '修正失败，请检查座位。'
     return
   }
   adminNotice.value = '修正已写入复盘。'
+  adminAllowsDeathSkill.value = null
+  // The match now needs the moderator to settle a shot or the badge, so get out of the way.
+  if (game.step !== stepBefore) toolboxOpen.value = false
 }
 
 onBeforeUnmount(() => {
@@ -105,7 +147,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <details class="god-toolbox" data-testid="god-toolbox">
+  <details
+    class="god-toolbox"
+    data-testid="god-toolbox"
+    :open="toolboxOpen"
+    @toggle="toolboxOpen = ($event.target as HTMLDetailsElement).open"
+  >
     <summary aria-label="展开上帝工具箱">
       <span aria-hidden="true">⚙</span>
       <strong>上帝工具箱</strong>
@@ -128,6 +175,8 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
+      <EndGamePanel />
+
       <details class="god-admin-tool">
         <summary><strong>Super Admin 修正</strong><small>修改会自动写入复盘</small></summary>
         <div class="dual-admin-fields">
@@ -146,7 +195,34 @@ onBeforeUnmount(() => {
             <option :value="true">存活</option>
             <option :value="false">死亡</option>
           </select></label>
-          <AppButton variant="danger" @click="applyAdminChange">应用并记录</AppButton>
+          <div v-if="asksDeathSkill" class="god-admin-skill">
+            <span id="god-admin-skill-label">这次死亡是否允许发动死后技能？</span>
+            <div class="segment-control" role="group" aria-labelledby="god-admin-skill-label">
+              <button
+                type="button"
+                data-testid="admin-skill-allow"
+                :class="{ active: adminAllowsDeathSkill === true }"
+                @click="adminAllowsDeathSkill = true"
+              >
+                允许
+              </button>
+              <button
+                type="button"
+                data-testid="admin-skill-forbid"
+                :class="{ active: adminAllowsDeathSkill === false }"
+                @click="adminAllowsDeathSkill = false"
+              >
+                不允许
+              </button>
+            </div>
+          </div>
+          <AppButton
+            variant="danger"
+            data-testid="admin-apply"
+            :disabled="asksDeathSkill && adminAllowsDeathSkill === null"
+            @click="applyAdminChange"
+            >应用并记录</AppButton
+          >
           <small v-if="adminNotice" class="god-admin-notice" role="status">{{ adminNotice }}</small>
         </div>
       </details>

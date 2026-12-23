@@ -4,6 +4,7 @@ import type {
   DualCardLifecycle,
   DualCardResourceId,
   DualCamp,
+  DualDecisiveVictory,
   DualGameConfig,
   DualGameResult,
   DualGameResultReason,
@@ -14,9 +15,15 @@ import type {
   DualRoleId,
   DualSeatAssignment,
   DualSelections,
+  DualWinner,
 } from '@/domain/dualGame'
 import { dualIdentityKey } from '@/domain/dualGame'
-import { dualRoleById, dualRoleOrder, isGoldBabyCombination } from '@/domain/dualCards'
+import {
+  cardHasDeathSkill,
+  dualRoleById,
+  dualRoleOrder,
+  isGoldBabyCombination,
+} from '@/domain/dualCards'
 import type {
   DualGameEvent,
   DualGameEventPayloadMap,
@@ -35,6 +42,8 @@ import type {
 } from '@/domain/dualSettlement'
 import { firstDualBoardNightOrder, wolfBeautyNightStep } from '@/domain/dualNightOrder'
 import { canTriggerShotSkill } from '@/domain/dualDeathSkills'
+import { tallyDayVote } from '@/domain/dualVoting'
+import type { DualBallot, DualVoteRecord, DualVoteTotal } from '@/domain/dualVoting'
 import {
   acceptSettlementCandidate,
   cloneSettlementWindow,
@@ -46,6 +55,7 @@ import {
   queueFollowUpSettlementEffect,
   queueSettlementEffect,
   resolveNextSettlementEffect,
+  terminateSettlementWindow,
 } from '@/domain/dualSettlement'
 
 interface DualSnapshot {
@@ -73,7 +83,8 @@ interface DualSnapshot {
   wolfBeautyCharmTargets: Record<string, string>
   lastExiledIdentityKey: string | null
   currentDeathShotIdentityKey: string | null
-  deferredDawnShotIdentityKeys: string[]
+  /** Death skills still waiting for their turn; their lower cards stay dormant until then. */
+  deferredDeathSkillIdentityKeys: string[]
   processedDeathSkillIdentityKeys: string[]
   revealedIdiotIdentityKeys: string[]
   noVoteIdentityKeys: string[]
@@ -81,11 +92,15 @@ interface DualSnapshot {
   sequencePrinceOfferedRound: number | null
   dayVoteTieCount: number
   dayVoteTieCandidateSeats: number[]
+  /** The ballots as entered, kept so that going back does not lose them. */
+  dayVoteBallots: DualBallot[]
+  dayVoteRecord: DualVoteRecord | null
   pendingBomb: PendingBomb | null
   delayedOldRogueDeaths: DelayedOldRogueDeath[]
   settlementReturnStep: DualGameStep | null
   settlementWindow: SettlementWindow | null
   settlementCounter: number
+  decisiveVictory: DualDecisiveVictory | null
   events: DualGameEvent[]
   eventCounter: number
   result: DualGameResult | null
@@ -131,6 +146,9 @@ const cloneConfig = (config: DualGameConfig): DualGameConfig => ({
 
 const cloneEvent = (event: DualGameEvent): DualGameEvent =>
   JSON.parse(JSON.stringify(event)) as DualGameEvent
+
+const cloneVoteRecord = (record: DualVoteRecord): DualVoteRecord =>
+  JSON.parse(JSON.stringify(record)) as DualVoteRecord
 
 const cloneResult = (result: DualGameResult): DualGameResult => ({
   ...result,
@@ -188,9 +206,13 @@ const fixedNightStepToGameStep: Record<string, DualGameStep> = {
   seer: 'seer',
 }
 
+/** Includes roles that Super Admin brought in after the match was configured. */
+const roleIsInPlay = (state: DualGameState, roleId: DualRoleId) =>
+  state.config.cardCounts[roleId] > 0 || assignmentCount(state, roleId) > 0
+
 const usesFirstBoardNightFlow = (state: DualGameState) =>
   ['wolf_beauty', 'hidden_wolf', 'crow', 'gravedigger', 'sequence_prince', 'bomb', 'idiot', 'old_rogue'].some(
-    (roleId) => state.config.cardCounts[roleId as DualRoleId] > 0,
+    (roleId) => roleIsInPlay(state, roleId as DualRoleId),
   )
 
 const initialState = (): DualGameState => ({
@@ -222,7 +244,7 @@ const initialState = (): DualGameState => ({
   wolfBeautyCharmTargets: {},
   lastExiledIdentityKey: null,
   currentDeathShotIdentityKey: null,
-  deferredDawnShotIdentityKeys: [],
+  deferredDeathSkillIdentityKeys: [],
   processedDeathSkillIdentityKeys: [],
   revealedIdiotIdentityKeys: [],
   noVoteIdentityKeys: [],
@@ -230,11 +252,14 @@ const initialState = (): DualGameState => ({
   sequencePrinceOfferedRound: null,
   dayVoteTieCount: 0,
   dayVoteTieCandidateSeats: [],
+  dayVoteBallots: [],
+  dayVoteRecord: null,
   pendingBomb: null,
   delayedOldRogueDeaths: [],
   settlementReturnStep: null,
   settlementWindow: null,
   settlementCounter: 0,
+  decisiveVictory: null,
   events: [],
   eventCounter: 0,
   result: null,
@@ -244,7 +269,13 @@ const initialState = (): DualGameState => ({
 const activeIdentity = (
   state: Pick<
     DualGameState,
-    'assignments' | 'moderatorRole' | 'deadIdentityKeys' | 'identityConfirmed' | 'settlementWindow'
+    | 'assignments'
+    | 'moderatorRole'
+    | 'deadIdentityKeys'
+    | 'deferredDeathSkillIdentityKeys'
+    | 'identityConfirmed'
+    | 'settlementWindow'
+    | 'sheriffTransferFromIdentityKey'
   >,
   seat: number,
 ): ActiveIdentity | null => {
@@ -272,6 +303,13 @@ const activeIdentity = (
   if (pendingIdentityKeys.includes(upperKey)) return null
   if (assignment.upper && !state.deadIdentityKeys.includes(upperKey)) {
     return { slot: 'upper', roleId: assignment.upper }
+  }
+  // The upper card is only fully gone once its death skill and the badge are settled.
+  if (
+    state.deferredDeathSkillIdentityKeys.includes(upperKey) ||
+    state.sheriffTransferFromIdentityKey === upperKey
+  ) {
+    return null
   }
   const lowerKey = dualIdentityKey(seat, 'lower')
   if (pendingIdentityKeys.includes(lowerKey)) return null
@@ -326,6 +364,27 @@ const activeWolfSeatsFor = (state: DualGameState) =>
 
 const wolfRoleIsActive = (state: DualGameState) => activeWolfSeatsFor(state).length > 0
 
+const canWolfPierceFor = (state: DualGameState) =>
+  state.config.variants.wolfPiercing &&
+  Object.entries(state.assignments).some(([seat, assignment]) => {
+    if (!assignment.upper || !assignment.lower) return false
+    return (
+      dualRoleById[assignment.upper].defaultCategory === 'wolf' &&
+      dualRoleById[assignment.lower].defaultCategory === 'wolf' &&
+      activeWolfSeatsFor(state).includes(Number(seat))
+    )
+  })
+
+/** The lower card that piercing would also kill, or null when this seat cannot be pierced. */
+const pierceTargetKeyFor = (state: DualGameState, seat: number) => {
+  if (!canWolfPierceFor(state)) return null
+  if (targetIdentityKey(state, seat) !== dualIdentityKey(seat, 'upper')) return null
+  const lowerKey = dualIdentityKey(seat, 'lower')
+  return state.deadIdentityKeys.includes(lowerKey) ? null : lowerKey
+}
+
+const pierceEffectSuffix = ':wolf-pierce'
+
 const hiddenWolfCanCarryFor = (state: DualGameState) =>
   activeSeatsForRole(state, 'hidden_wolf').length > 0 && !hasLivingNonHiddenWolfIdentity(state)
 
@@ -370,10 +429,13 @@ const fixedNightStepIsIncluded = (
   state: DualGameState,
   definition: (typeof firstDualBoardNightOrder)[number],
 ) => {
-  if (definition.roleIds.every((roleId) => state.config.cardCounts[roleId] === 0)) return false
-  const needsRegistration = definition.roleIds.some(
-    (roleId) => assignmentCount(state, roleId) !== state.config.cardCounts[roleId],
-  )
+  if (!definition.roleIds.some((roleId) => roleIsInPlay(state, roleId))) return false
+  // Once registration is complete, a changed count means Super Admin changed a card.
+  const needsRegistration =
+    !state.identityConfirmed &&
+    definition.roleIds.some(
+      (roleId) => assignmentCount(state, roleId) !== state.config.cardCounts[roleId],
+    )
   if (definition.firstNightOnly && state.round > 1) return false
   if (definition.startsAfterFirstNight && state.round === 1 && !needsRegistration) return false
   if (definition.conditional === 'precise-identity-information') {
@@ -383,7 +445,7 @@ const fixedNightStepIsIncluded = (
 }
 
 const nightOrderFor = (state: DualGameState) =>
-  state.config.cardCounts.wolf_beauty > 0
+  roleIsInPlay(state, 'wolf_beauty')
     ? [
         ...firstDualBoardNightOrder.slice(0, 2),
         wolfBeautyNightStep,
@@ -480,7 +542,12 @@ const roleIdForIdentityKey = (state: DualGameState, identityKey: string): DualRo
 
 const settlementViewStepFor = (state: DualGameState): DualGameStep => {
   if (state.settlementWindow?.phase === 'night') return 'night-resolve'
-  if (state.settlementWindow?.id.startsWith('settlement-dawn-shot-')) return 'dawn-shots'
+  if (
+    state.settlementWindow?.id.startsWith('settlement-dawn-shot-') ||
+    state.settlementWindow?.id.startsWith('settlement-admin-')
+  ) {
+    return 'dawn-shots'
+  }
   if (state.settlementWindow?.effects.some((effect) => effect.id.includes(':bomb'))) {
     return 'bomb-resolve'
   }
@@ -510,7 +577,7 @@ const eligibleDeathShotIdentityKeysFor = (state: DualGameState): string[] => {
       canTriggerShotSkill({
         skill: roleId === 'hunter' ? 'hunter' : 'wolf-king',
         causes: death.causes,
-        bombAllowsShot: state.config.variants.bombDeathAllowsShot,
+        bombAllowsShot: state.config.variants.bombDeathAllowsSkills,
         adminAllowsShot: null,
       })
     ) {
@@ -535,7 +602,13 @@ const nextWolfBeautyDeathIdentityKeyFor = (state: DualGameState): string | null 
           !state.settlementWindow!.committedIdentityKeys.includes(death.identityKey) &&
           !death.causes.includes('charm') &&
           !death.causes.includes('knight-duel'),
-      )?.identityKey ?? null
+      )?.identityKey ??
+    state.deferredDeathSkillIdentityKeys.find(
+      (identityKey) =>
+        roleIdForIdentityKey(state, identityKey) === 'wolf_beauty' &&
+        !state.processedDeathSkillIdentityKeys.includes(identityKey),
+    ) ??
+    null
   )
 }
 
@@ -581,7 +654,9 @@ const identityValidationErrors = (state: DualGameState) => {
 
 const victoryConditions = (state: DualGameState, deadIdentityKeys: string[]) => {
   const wolves = wolfIdentityKeys(state)
-  const good = wolves.length > 0 && wolves.every((key) => deadIdentityKeys.includes(key))
+  const good =
+    (state.identityConfirmed || wolves.length > 0) &&
+    wolves.every((key) => deadIdentityKeys.includes(key))
   const babies = derivedGoldBabySeats(state)
   const wolf =
     (state.identityConfirmed && babies.length === 0) ||
@@ -594,12 +669,17 @@ const victoryConditions = (state: DualGameState, deadIdentityKeys: string[]) => 
   return { good, wolf }
 }
 
-const determineWinner = (state: DualGameState): DualCamp | null => {
-  const conditions = victoryConditions(state, state.deadIdentityKeys)
-  if (conditions.good) return 'good'
-  if (conditions.wolf) return 'wolf'
-  return null
-}
+/** Super Admin can kill the sheriff outside a settlement; the badge then still has to move. */
+const sheriffCardIsDead = (state: DualGameState) =>
+  Boolean(state.sheriffIdentityKey && state.deadIdentityKeys.includes(state.sheriffIdentityKey))
+
+/** Dead cards plus those already dying in the open settlement window. */
+const deadOrDyingKeys = (state: DualGameState) => [
+  ...state.deadIdentityKeys,
+  ...(state.settlementWindow && state.settlementWindow.status !== 'closed'
+    ? state.settlementWindow.pendingDeaths.map((death) => death.identityKey)
+    : []),
+]
 
 const victoryReason = (
   winner: DualCamp | 'draw',
@@ -729,6 +809,37 @@ export const useDualGameStore = defineStore('dual-game', {
           identity && !state.noVoteIdentityKeys.includes(dualIdentityKey(seat, identity.slot)),
         )
       },
+    dayVoteVoterSeats(state): number[] {
+      return allSeatsFor(state).filter(
+        (seat) =>
+          this.seatCanVote(seat) &&
+          !(state.dayVoteTieCount === 1 && state.dayVoteTieCandidateSeats.includes(seat)),
+      )
+    },
+    dayVoteCandidateSeats: (state): number[] =>
+      allSeatsFor(state).filter(
+        (seat) =>
+          activeIdentity(state, seat) !== null &&
+          (state.dayVoteTieCount !== 1 || state.dayVoteTieCandidateSeats.includes(seat)),
+      ),
+    /** Counts ballots without recording them, for the live total while votes are entered. */
+    tallyBallots(state) {
+      return (ballots: DualBallot[]): DualVoteRecord =>
+        tallyDayVote({
+          stage: state.dayVoteTieCount === 1 ? 'pk' : 'first',
+          ballots,
+          candidates: this.dayVoteCandidateSeats.map((seat) => ({
+            seat,
+            identityId: targetIdentityKey(state, seat)!,
+          })),
+          sheriffSeat: state.sheriffSeat,
+          crowMarkedSeat: this.crowMarkedSeatForToday,
+        })
+    },
+    sequencePrinceCanAct: (state): boolean =>
+      !state.sequencePrinceUsed &&
+      state.sequencePrinceOfferedRound !== state.round &&
+      roleIsActive(state, 'sequence_prince'),
     dueOldRogueDeaths: (state): DelayedOldRogueDeath[] =>
       state.delayedOldRogueDeaths.filter(
         (death) => death.diesAfterSpeechOnRound <= state.round,
@@ -747,17 +858,13 @@ export const useDualGameStore = defineStore('dual-game', {
     },
     currentVictoryCandidate: (state): DualVictoryCandidate | null =>
       currentVictoryCandidate(state.settlementWindow),
-    canWolfPierce: (state): boolean =>
-      state.config.variants.wolfPiercing &&
-      Object.entries(state.assignments).some(
-        ([seat, assignment]) =>
-          Boolean(assignment.upper) &&
-          Boolean(assignment.lower) &&
-          dualRoleById[assignment.upper!].defaultCategory === 'wolf' &&
-          dualRoleById[assignment.lower!].defaultCategory === 'wolf' &&
-          dualRoleById[activeIdentity(state, Number(seat))?.roleId ?? 'villager']
-            .defaultCategory === 'wolf',
-      ),
+    canPierceSeat:
+      (state) =>
+      (seat: number): boolean =>
+        pierceTargetKeyFor(state, seat) !== null,
+    piercedIdentityKey: (state): string | null =>
+      state.settlementWindow?.effects.find((effect) => effect.id.endsWith(pierceEffectSuffix))
+        ?.targetIdentityKeys[0] ?? null,
     seerResult: (state): { camp: DualCamp; roleId: DualRoleId | null } | null => {
       if (!state.selections.seerTarget) return null
       const identity = activeIdentity(state, state.selections.seerTarget)
@@ -908,7 +1015,22 @@ export const useDualGameStore = defineStore('dual-game', {
           }
         }
       }
+      this.completePendingHiddenWolfLearning()
       return true
+    },
+    /** Fills in a card the hidden wolf learned before its role had been registered. */
+    completePendingHiddenWolfLearning() {
+      for (const event of this.events) {
+        if (event.type !== 'hidden-wolf-learned') continue
+        const { actorIdentityIds, targetIdentityId, learnedCardId } = event.payload
+        if (!targetIdentityId || learnedCardId) continue
+        const roleId = roleIdForIdentityKey(this, targetIdentityId)
+        if (!roleId) continue
+        event.payload.learnedCardId = roleId
+        for (const identityKey of actorIdentityIds) {
+          this.hiddenWolfLearnedRoles[identityKey] = roleId
+        }
+      }
     },
     resetIdentities() {
       this.assignments = emptyAssignments(this.config.participantCount)
@@ -918,6 +1040,7 @@ export const useDualGameStore = defineStore('dual-game', {
       this.deadIdentityKeys = []
       this.settlementWindow = null
       this.settlementCounter = 0
+      this.decisiveVictory = null
       this.identityResources = {}
       this.elderLastTargetByIdentity = {}
       this.silencedSeat = null
@@ -929,7 +1052,7 @@ export const useDualGameStore = defineStore('dual-game', {
       this.wolfBeautyCharmTargets = {}
       this.lastExiledIdentityKey = null
       this.currentDeathShotIdentityKey = null
-      this.deferredDawnShotIdentityKeys = []
+      this.deferredDeathSkillIdentityKeys = []
       this.processedDeathSkillIdentityKeys = []
       this.revealedIdiotIdentityKeys = []
       this.noVoteIdentityKeys = []
@@ -937,6 +1060,8 @@ export const useDualGameStore = defineStore('dual-game', {
       this.sequencePrinceOfferedRound = null
       this.dayVoteTieCount = 0
       this.dayVoteTieCandidateSeats = []
+      this.dayVoteBallots = []
+      this.dayVoteRecord = null
       this.pendingBomb = null
       this.delayedOldRogueDeaths = []
       this.settlementReturnStep = null
@@ -1015,7 +1140,7 @@ export const useDualGameStore = defineStore('dual-game', {
         wolfBeautyCharmTargets: { ...this.wolfBeautyCharmTargets },
         lastExiledIdentityKey: this.lastExiledIdentityKey,
         currentDeathShotIdentityKey: this.currentDeathShotIdentityKey,
-        deferredDawnShotIdentityKeys: [...this.deferredDawnShotIdentityKeys],
+        deferredDeathSkillIdentityKeys: [...this.deferredDeathSkillIdentityKeys],
         processedDeathSkillIdentityKeys: [...this.processedDeathSkillIdentityKeys],
         revealedIdiotIdentityKeys: [...this.revealedIdiotIdentityKeys],
         noVoteIdentityKeys: [...this.noVoteIdentityKeys],
@@ -1023,6 +1148,8 @@ export const useDualGameStore = defineStore('dual-game', {
         sequencePrinceOfferedRound: this.sequencePrinceOfferedRound,
         dayVoteTieCount: this.dayVoteTieCount,
         dayVoteTieCandidateSeats: [...this.dayVoteTieCandidateSeats],
+        dayVoteBallots: this.dayVoteBallots.map((ballot) => ({ ...ballot })),
+        dayVoteRecord: this.dayVoteRecord ? cloneVoteRecord(this.dayVoteRecord) : null,
         pendingBomb: this.pendingBomb
           ? { ...this.pendingBomb, voterSeats: [...this.pendingBomb.voterSeats] }
           : null,
@@ -1032,6 +1159,7 @@ export const useDualGameStore = defineStore('dual-game', {
           ? cloneSettlementWindow(this.settlementWindow)
           : null,
         settlementCounter: this.settlementCounter,
+        decisiveVictory: this.decisiveVictory ? { ...this.decisiveVictory } : null,
         events: this.events.map(cloneEvent),
         eventCounter: this.eventCounter,
         result: this.result ? cloneResult(this.result) : null,
@@ -1065,7 +1193,7 @@ export const useDualGameStore = defineStore('dual-game', {
       this.wolfBeautyCharmTargets = { ...snapshot.wolfBeautyCharmTargets }
       this.lastExiledIdentityKey = snapshot.lastExiledIdentityKey
       this.currentDeathShotIdentityKey = snapshot.currentDeathShotIdentityKey
-      this.deferredDawnShotIdentityKeys = [...snapshot.deferredDawnShotIdentityKeys]
+      this.deferredDeathSkillIdentityKeys = [...snapshot.deferredDeathSkillIdentityKeys]
       this.processedDeathSkillIdentityKeys = [...snapshot.processedDeathSkillIdentityKeys]
       this.revealedIdiotIdentityKeys = [...snapshot.revealedIdiotIdentityKeys]
       this.noVoteIdentityKeys = [...snapshot.noVoteIdentityKeys]
@@ -1073,6 +1201,8 @@ export const useDualGameStore = defineStore('dual-game', {
       this.sequencePrinceOfferedRound = snapshot.sequencePrinceOfferedRound
       this.dayVoteTieCount = snapshot.dayVoteTieCount
       this.dayVoteTieCandidateSeats = [...snapshot.dayVoteTieCandidateSeats]
+      this.dayVoteBallots = snapshot.dayVoteBallots.map((ballot) => ({ ...ballot }))
+      this.dayVoteRecord = snapshot.dayVoteRecord ? cloneVoteRecord(snapshot.dayVoteRecord) : null
       this.pendingBomb = snapshot.pendingBomb
         ? { ...snapshot.pendingBomb, voterSeats: [...snapshot.pendingBomb.voterSeats] }
         : null
@@ -1082,6 +1212,7 @@ export const useDualGameStore = defineStore('dual-game', {
         ? cloneSettlementWindow(snapshot.settlementWindow)
         : null
       this.settlementCounter = snapshot.settlementCounter
+      this.decisiveVictory = snapshot.decisiveVictory ? { ...snapshot.decisiveVictory } : null
       this.events = snapshot.events.map(cloneEvent)
       this.eventCounter = snapshot.eventCounter
       this.result = snapshot.result ? cloneResult(snapshot.result) : null
@@ -1132,7 +1263,6 @@ export const useDualGameStore = defineStore('dual-game', {
       this.crowMarkedSeat = null
       this.crowMarkedRound = null
       this.currentDeathShotIdentityKey = null
-      this.deferredDawnShotIdentityKeys = []
       this.processedDeathSkillIdentityKeys = []
       this.settlementCounter += 1
       this.settlementWindow = createSettlementWindow(
@@ -1173,9 +1303,11 @@ export const useDualGameStore = defineStore('dual-game', {
     startWolfStep() {
       this.step = 'wolves'
     },
-    confirmWolfTarget(seat: number | null) {
+    confirmWolfTarget(seat: number | null, pierce = false) {
       const targetKey = seat ? targetIdentityKey(this, seat) : null
       if (seat && (!targetKey || !wolfRoleIsActive(this))) return false
+      const pierceKey = seat && pierce ? pierceTargetKeyFor(this, seat) : null
+      if (pierce && !pierceKey) return false
       this.saveCheckpoint()
       this.selections.wolfTarget = seat
       this.selections.wolfTargetIdentityKey = targetKey
@@ -1194,12 +1326,22 @@ export const useDualGameStore = defineStore('dual-game', {
           targetIdentityKeys: [targetKey],
           resourceConsumptions: [],
         })
+        if (pierceKey) {
+          this.settlementWindow = queueSettlementEffect(this.settlementWindow, {
+            id: `${this.settlementWindow.id}${pierceEffectSuffix}`,
+            type: 'wolf-attack',
+            sourceIdentityKeys: activeWolfIdentityKeysFor(this),
+            targetIdentityKeys: [pierceKey],
+            resourceConsumptions: [],
+          })
+        }
       }
       const actorIdentityIds = activeWolfIdentityKeysFor(this)
       if (targetKey && this.settlementWindow) {
         this.addEvent('wolf-targeted', 'night', {
           actorIdentityIds,
           targetIdentityId: targetKey,
+          ...(pierceKey ? { piercedIdentityId: pierceKey } : {}),
           effectId: `${this.settlementWindow.id}:wolf-attack`,
           settlementWindowId: this.settlementWindow.id,
         })
@@ -1269,7 +1411,8 @@ export const useDualGameStore = defineStore('dual-game', {
     },
     confirmWitchSave(use: boolean) {
       const target = this.selections.wolfTarget
-      const targetKey = this.selections.wolfTargetIdentityKey
+      // The antidote saves one card. Against piercing it saves the lower one.
+      const targetKey = this.piercedIdentityKey ?? this.selections.wolfTargetIdentityKey
       const antidoteIdentityKey = activeResourceIdentityKeyFor(this, 'witch', 'antidote')
       if (use && (!target || !targetKey || !antidoteIdentityKey)) return false
       const witchSeats = activeSeatsForRole(this, 'witch')
@@ -1299,7 +1442,8 @@ export const useDualGameStore = defineStore('dual-game', {
           ],
         })
         const wolfEffect = this.settlementWindow.effects.find(
-          (effect) => effect.type === 'wolf-attack',
+          (effect) =>
+            effect.type === 'wolf-attack' && effect.targetIdentityKeys.includes(targetKey),
         )
         if (wolfEffect) {
           this.settlementWindow = preventSettlementEffect(
@@ -1434,6 +1578,9 @@ export const useDualGameStore = defineStore('dual-game', {
           appliesOnRound: this.round,
         })
       } else {
+        for (const identityKey of actorIdentityKeys) {
+          delete this.elderLastTargetByIdentity[identityKey]
+        }
         this.addEvent('night-step-confirmed', 'night', {
           stepId: 'elder-pass',
           actorIdentityIds: actorIdentityKeys,
@@ -1509,6 +1656,9 @@ export const useDualGameStore = defineStore('dual-game', {
           appliesOnRound: this.round,
         })
       } else {
+        for (const identityKey of actorIdentityKeys) {
+          delete this.crowLastTargetByIdentity[identityKey]
+        }
         this.addEvent('night-step-confirmed', 'night', {
           stepId: 'crow-pass',
           actorIdentityIds: actorIdentityKeys,
@@ -1534,7 +1684,9 @@ export const useDualGameStore = defineStore('dual-game', {
       const actorIdentityKeys = activeIdentityKeysForRole(this, 'hidden_wolf')
       const targetKey = seat ? targetIdentityKey(this, seat) : null
       const learnedRoleId = targetKey ? roleIdForIdentityKey(this, targetKey) : null
-      if (seat && (!targetKey || !learnedRoleId || actorIdentityKeys.length === 0)) return false
+      if (seat && (!targetKey || actorIdentityKeys.length === 0)) return false
+      // An unregistered card (normally the seer) is filled in when its role is registered.
+      if (seat && !learnedRoleId && this.identityConfirmed) return false
       this.saveCheckpoint()
       this.selections.hiddenWolfLearnTarget = seat
       this.selections.hiddenWolfLearnTargetIdentityKey = targetKey
@@ -1588,7 +1740,7 @@ export const useDualGameStore = defineStore('dual-game', {
       this.step = nextFixedNightStepFor(this, stepId)
       return true
     },
-    completeGame(winner: DualCamp | 'draw', reason: DualGameResultReason) {
+    completeGame(winner: DualWinner, reason: DualGameResultReason) {
       this.addEvent('game-completed', 'result', { winner, reason })
       this.result = {
         winner,
@@ -1725,9 +1877,17 @@ export const useDualGameStore = defineStore('dual-game', {
         const targetImmune = Boolean(
           targetKey && roleIdForIdentityKey(this, targetKey) === 'old_rogue',
         )
+        const skillSuppressed = Boolean(
+          !this.config.variants.bombDeathAllowsSkills &&
+          this.settlementWindow.pendingDeaths.some(
+            (death) =>
+              death.identityKey === wolfBeautyIdentityKey && death.causes.includes('bomb'),
+          ),
+        )
         let effectId: string | null = null
-        let status: 'queued' | 'immune' | 'unavailable' | 'no-target' = 'no-target'
-        if (targetKey && !targetUnavailable && !targetImmune) {
+        let status: DualGameEventPayloadMap['wolf-beauty-linked']['status'] = 'no-target'
+        if (targetKey && skillSuppressed) status = 'suppressed'
+        else if (targetKey && !targetUnavailable && !targetImmune) {
           effectId = `${this.settlementWindow.id}:charm:${this.settlementWindow.effects.length + 1}`
           this.settlementWindow = queueFollowUpSettlementEffect(this.settlementWindow, {
             id: effectId,
@@ -1757,9 +1917,9 @@ export const useDualGameStore = defineStore('dual-game', {
         wolfBeautyIdentityKey = nextWolfBeautyDeathIdentityKeyFor(this)
       }
       if (this.settlementWindow.phase === 'night') {
-        this.deferredDawnShotIdentityKeys = [
+        this.deferredDeathSkillIdentityKeys = [
           ...new Set([
-            ...this.deferredDawnShotIdentityKeys,
+            ...this.deferredDeathSkillIdentityKeys,
             ...eligibleDeathShotIdentityKeysFor(this),
           ]),
         ]
@@ -1767,8 +1927,12 @@ export const useDualGameStore = defineStore('dual-game', {
         return false
       }
       let identityKey = nextDeathShotIdentityKeyFor(this)
-      if (!identityKey && this.settlementWindow.id.startsWith('settlement-dawn-shot-')) {
-        identityKey = this.deferredDawnShotIdentityKeys.shift() ?? null
+      // Shots left from the night never run inside the bomb's own window; see continueAfterDawn.
+      if (!identityKey && !this.settlementWindow.id.startsWith('settlement-bomb-')) {
+        identityKey =
+          this.deferredDeathSkillIdentityKeys.find(
+            (key) => !this.processedDeathSkillIdentityKeys.includes(key),
+          ) ?? null
       }
       this.currentDeathShotIdentityKey = identityKey
       if (!identityKey) return false
@@ -1798,10 +1962,16 @@ export const useDualGameStore = defineStore('dual-game', {
             decidingEffectId: resolution.candidate.effectId,
             settlementWindowId: this.settlementWindow.id,
           })
+          this.markDecisiveVictory(resolution.candidate.winner, resolution.candidate.reason)
         }
       }
       if (this.settlementWindow.status === 'awaiting-close') this.prepareNextDeathShot()
       return true
+    },
+    /** Call right after recording a victory candidate; only the first one is decisive. */
+    markDecisiveVictory(winner: DualCamp | 'draw', reason: DualGameResultReason) {
+      if (this.decisiveVictory) return
+      this.decisiveVictory = { eventId: this.events.at(-1)!.id, winner, reason }
     },
     confirmDeathShot(seat: number | null) {
       const actorIdentityKey = this.currentDeathShotIdentityKey
@@ -1910,7 +2080,7 @@ export const useDualGameStore = defineStore('dual-game', {
       }
       return this.resolveSettlementUntilDecision()
     },
-    commitSettlementDeaths(identityKeys?: string[]) {
+    commitSettlementDeaths(identityKeys?: string[], scheduleBomb = true) {
       if (!this.settlementWindow) return []
       const deaths: DualIdentityDeath[] = []
       const requestedKeys = identityKeys ? new Set(identityKeys) : null
@@ -1941,6 +2111,7 @@ export const useDualGameStore = defineStore('dual-game', {
                 : 'wolf'
         deaths.push({ seat: parsed.seat, slot: parsed.slot, roleId, source })
         if (
+          scheduleBomb &&
           roleId === 'bomb' &&
           source === 'exile' &&
           this.pendingBomb?.sourceIdentityKey !== pending.identityKey
@@ -1994,14 +2165,23 @@ export const useDualGameStore = defineStore('dual-game', {
     closeSettlementWindow() {
       if (this.settlementWindow?.status !== 'awaiting-close') return false
       if (this.currentDeathShotIdentityKey || this.prepareNextDeathShot()) return false
-      const isDawnShotWindow = this.settlementWindow.id.startsWith('settlement-dawn-shot-')
-      const sheriffMustTransfer = Boolean(
-        this.sheriffIdentityKey &&
+      this.saveCheckpoint()
+      return this.finishSettlementClose()
+    },
+    /** Death skills are done: hand over a dead sheriff's badge, then close the window. */
+    finishSettlementClose(): boolean {
+      if (this.settlementWindow?.status !== 'awaiting-close') return false
+      const isDawnWindow =
+        this.settlementWindow.id.startsWith('settlement-dawn-shot-') ||
+        this.settlementWindow.id.startsWith('settlement-bomb-')
+      const sheriffMustTransfer =
+        sheriffCardIsDead(this) ||
         this.settlementWindow.pendingDeaths.some(
           (death) => death.identityKey === this.sheriffIdentityKey,
-        ),
+        )
+      this.deferredDeathSkillIdentityKeys = this.deferredDeathSkillIdentityKeys.filter(
+        (identityKey) => !this.processedDeathSkillIdentityKeys.includes(identityKey),
       )
-      this.saveCheckpoint()
       if (sheriffMustTransfer) {
         this.commitSettlementDeaths(
           this.settlementWindow.pendingDeaths
@@ -2013,25 +2193,30 @@ export const useDualGameStore = defineStore('dual-game', {
         return true
       }
       const finalized = this.finalizeSettlementWindow()
-      if (finalized && isDawnShotWindow) this.continueAfterDawn()
+      if (finalized && isDawnWindow) this.continueAfterDawn()
       return finalized
     },
-    acceptCandidateVictory() {
-      if (this.settlementWindow?.status !== 'candidate-decision') return false
-      const candidate = currentVictoryCandidate(this.settlementWindow)
-      if (!candidate) return false
+    /**
+     * The moderator ends the match with the chosen outcome, at any step. Effects that have not
+     * been settled are dropped, and the ending itself is the only event recorded.
+     */
+    endGame(winner: DualWinner) {
+      if (!this.configConfirmed || this.result) return false
       this.saveCheckpoint()
-      this.settlementWindow = acceptSettlementCandidate(this.settlementWindow)
-      this.commitSettlementDeaths()
-      this.addEvent('victory-decision', 'result', {
-        decision: 'accept',
-        winner: candidate.winner,
-        reason: candidate.reason,
-        targetIdentityIds: candidate.identityKeys,
-        decidingEffectId: candidate.effectId,
-        settlementWindowId: this.settlementWindow.id,
-      })
-      this.completeGame(candidate.winner, candidate.reason)
+      if (this.settlementWindow && this.settlementWindow.status !== 'closed') {
+        this.settlementWindow =
+          currentVictoryCandidate(this.settlementWindow)?.winner === winner
+            ? acceptSettlementCandidate(this.settlementWindow)
+            : terminateSettlementWindow(this.settlementWindow)
+        this.commitSettlementDeaths(undefined, false)
+      }
+      this.currentDeathShotIdentityKey = null
+      this.completeGame(
+        winner,
+        this.decisiveVictory?.winner === winner
+          ? { ...this.decisiveVictory.reason }
+          : { code: 'moderator-decision' },
+      )
       return true
     },
     confirmSheriff(seat: number | null) {
@@ -2065,38 +2250,45 @@ export const useDualGameStore = defineStore('dual-game', {
         sourceIdentityId: sourceIdentityKey,
         targetIdentityId: targetKey,
       })
-      const isDawnShotWindow = Boolean(
-        this.settlementWindow?.id.startsWith('settlement-dawn-shot-'),
-      )
-      const finalized = this.finalizeSettlementWindow()
-      if (finalized && isDawnShotWindow) this.continueAfterDawn()
-      return finalized
+      this.sheriffTransferFromIdentityKey = null
+      // Super Admin may have added another death skill while the badge was being handed over.
+      if (this.settlementWindow?.phase === 'day' && this.prepareNextDeathShot()) return true
+      return this.finishSettlementClose()
     },
     confirmDawn() {
       if (this.step !== 'dawn') return false
       this.saveCheckpoint()
+      // The gravedigger only learns about the previous day, so each new day starts clean.
+      this.lastExiledIdentityKey = null
       this.addEvent('dawn-announced', 'day', {
         deadIdentityIds: this.nightDeaths.map((death) => dualIdentityKey(death.seat, death.slot)),
       })
-      if (this.startDeferredDawnShots()) return true
       return this.continueAfterDawn()
     },
-    startDeferredDawnShots() {
-      if (!this.deferredDawnShotIdentityKeys.length) return false
+    /** Runs waiting death skills and a pending badge transfer in a day window of their own. */
+    openFollowUpWindow(kind: 'dawn-shot' | 'admin', returnStep: DualGameStep): boolean {
       this.settlementCounter += 1
       this.settlementWindow = {
         ...createSettlementWindow(
-          `settlement-dawn-shot-${this.round}-${this.settlementCounter}`,
+          `settlement-${kind}-${this.round}-${this.settlementCounter}`,
           'day',
         ),
         status: 'awaiting-close',
       }
-      this.settlementReturnStep = 'dawn-shots'
+      this.settlementReturnStep = returnStep
       this.step = 'dawn-shots'
-      return this.prepareNextDeathShot()
+      return this.prepareNextDeathShot() || this.finishSettlementClose()
     },
-    continueAfterDawn() {
-      if (this.startPendingBomb()) return true
+    /** Runs the next dawn settlement in the configured order, or moves on to the speeches. */
+    continueAfterDawn(): boolean {
+      const startShots = () =>
+        (this.deferredDeathSkillIdentityKeys.length > 0 || sheriffCardIsDead(this)) &&
+        this.openFollowUpWindow('dawn-shot', 'dawn-shots')
+      const startBomb = () => this.startPendingBomb()
+      const started = this.config.variants.bombBeforeDawnShots
+        ? startBomb() || startShots()
+        : startShots() || startBomb()
+      if (started) return true
       this.step = this.dueOldRogueDeaths.length ? 'old-rogue-resolve' : 'day-vote'
       return true
     },
@@ -2121,9 +2313,7 @@ export const useDualGameStore = defineStore('dual-game', {
         targetIdentityKeys,
         resourceConsumptions: [],
       })
-      this.settlementReturnStep = this.dueOldRogueDeaths.length
-        ? 'old-rogue-resolve'
-        : 'day-vote'
+      this.settlementReturnStep = 'bomb-resolve'
       this.addEvent('bomb-detonated', 'day', {
         actorIdentityId: pending.sourceIdentityKey,
         targetIdentityIds: targetIdentityKeys,
@@ -2186,27 +2376,55 @@ export const useDualGameStore = defineStore('dual-game', {
       this.resolveSettlementUntilDecision()
       return true
     },
-    confirmExile(seat: number, voterSeats: number[] = []) {
-      const targetKey = targetIdentityKey(this, seat)
-      if (!targetKey) return false
-      if (
-        this.dayVoteTieCount === 1 &&
-        !this.dayVoteTieCandidateSeats.includes(seat)
-      ) {
-        return false
-      }
-      const uniqueVoterSeats = [...new Set(voterSeats)].sort((first, second) => first - second)
-      if (uniqueVoterSeats.some((voterSeat) => !this.seatCanVote(voterSeat))) return false
-      if (
-        this.dayVoteTieCount === 1 &&
-        uniqueVoterSeats.some((voterSeat) => this.dayVoteTieCandidateSeats.includes(voterSeat))
-      ) {
-        return false
-      }
+    /** Records one vote for every eligible seat; an abstention is a ballot without a target. */
+    submitDayVote(ballots: DualBallot[]) {
+      if (this.step !== 'day-vote') return false
+      const voters = this.dayVoteVoterSeats
+      const candidates = this.dayVoteCandidateSeats
+      const recordedSeats = new Set(ballots.map((ballot) => ballot.voterSeat))
+      if (ballots.length !== voters.length || recordedSeats.size !== voters.length) return false
+      const valid = ballots.every(
+        ({ voterSeat, targetSeat }) =>
+          voters.includes(voterSeat) && (targetSeat === null || candidates.includes(targetSeat)),
+      )
+      if (!valid) return false
+      this.dayVoteBallots = ballots
+        .map((ballot) => ({ ...ballot }))
+        .sort((first, second) => first.voterSeat - second.voterSeat)
       this.saveCheckpoint()
-      this.selections.exileTarget = seat
-      this.selections.exileTargetIdentityKey = targetKey
-      this.selections.exileVoterSeats = uniqueVoterSeats
+      this.dayVoteRecord = this.tallyBallots(this.dayVoteBallots)
+      this.addEvent('day-vote-recorded', 'day', cloneVoteRecord(this.dayVoteRecord))
+      this.step = 'vote-result'
+      return true
+    },
+    confirmVoteResult() {
+      if (this.step !== 'vote-result' || !this.dayVoteRecord) return false
+      this.saveCheckpoint()
+      if (this.sequencePrinceCanAct) {
+        this.sequencePrinceOfferedRound = this.round
+        this.step = 'sequence-prince-decision'
+        return true
+      }
+      return this.applyDayVote()
+    },
+    applyDayVote() {
+      const record = this.dayVoteRecord
+      if (!record) return false
+      if (record.outcome === 'tie') return this.recordExileTie(record.leadingSeats)
+      const leader = record.totals[0]
+      // Super Admin may have removed the card after the vote was counted.
+      if (leader && targetIdentityKey(this, leader.targetSeat) === leader.targetIdentityId) {
+        return this.startExile(leader)
+      }
+      this.settlementWindow = null
+      this.settlementReturnStep = null
+      this.step = 'day-result'
+      return true
+    },
+    startExile({ targetSeat, targetIdentityId, votes, voterSeats }: DualVoteTotal) {
+      this.selections.exileTarget = targetSeat
+      this.selections.exileTargetIdentityKey = targetIdentityId
+      this.selections.exileVoterSeats = [...voterSeats]
       this.settlementCounter += 1
       this.settlementWindow = createSettlementWindow(
         `settlement-day-${this.round}-${this.settlementCounter}`,
@@ -2217,60 +2435,29 @@ export const useDualGameStore = defineStore('dual-game', {
         id: exileEffectId,
         type: 'exile',
         sourceIdentityKeys: [],
-        targetIdentityKeys: [targetKey],
+        targetIdentityKeys: [targetIdentityId],
         resourceConsumptions: [],
       })
       this.addEvent('exile-targeted', 'day', {
-        targetIdentityId: targetKey,
-        voterIdentityIds: uniqueVoterSeats.flatMap((voterSeat) => {
-          const identity = activeIdentity(this, voterSeat)
-          return identity ? [dualIdentityKey(voterSeat, identity.slot)] : []
-        }),
-        crowBonusApplied: this.crowMarkedSeatForToday === seat,
+        targetIdentityId,
+        votes,
         effectId: exileEffectId,
         settlementWindowId: this.settlementWindow.id,
       })
       this.settlementReturnStep = 'day-result'
-      if (
-        !this.sequencePrinceUsed &&
-        this.sequencePrinceOfferedRound !== this.round &&
-        roleIsActive(this, 'sequence_prince')
-      ) {
-        this.sequencePrinceOfferedRound = this.round
-        this.step = 'sequence-prince-decision'
-        return true
-      }
-      this.continueExileBeforeSettlement()
-      return true
+      return this.continueExileBeforeSettlement()
     },
-    confirmExileTie(tiedSeats: number[]) {
-      if (this.step !== 'day-vote' || this.dayVoteTieCount >= 2) return false
-      const uniqueSeats = [...new Set(tiedSeats)].sort((first, second) => first - second)
-      if (uniqueSeats.length < 2) return false
-      if (uniqueSeats.some((seat) => !targetIdentityKey(this, seat))) return false
-      if (
-        this.dayVoteTieCount === 1 &&
-        uniqueSeats.some((seat) => !this.dayVoteTieCandidateSeats.includes(seat))
-      ) {
-        return false
-      }
-      this.saveCheckpoint()
+    recordExileTie(tiedSeats: number[]) {
       const attempt = (this.dayVoteTieCount + 1) as 1 | 2
-      const tiedIdentityIds = uniqueSeats.flatMap((seat) => {
-        const identityKey = targetIdentityKey(this, seat)
-        return identityKey ? [identityKey] : []
-      })
       this.dayVoteTieCount = attempt
-      this.selections.exileTarget = null
-      this.selections.exileTargetIdentityKey = null
-      this.selections.exileVoterSeats = []
       this.addEvent('exile-tied', 'day', {
-        tiedIdentityIds,
+        tiedIdentityIds: tiedSeats.flatMap((seat) => targetIdentityKey(this, seat) ?? []),
         attempt,
         decision: attempt === 1 ? 'revote' : 'no-exile',
       })
       if (attempt === 1) {
-        this.dayVoteTieCandidateSeats = uniqueSeats
+        this.dayVoteTieCandidateSeats = [...tiedSeats]
+        this.dayVoteBallots = []
         this.step = 'day-vote'
       } else {
         this.dayVoteTieCandidateSeats = []
@@ -2301,33 +2488,24 @@ export const useDualGameStore = defineStore('dual-game', {
       return this.resolveSettlementUntilDecision()
     },
     confirmSequencePrince(use: boolean) {
-      const targetKey = this.selections.exileTargetIdentityKey
-      if (
-        this.step !== 'sequence-prince-decision' ||
-        !targetKey ||
-        !this.settlementWindow ||
-        this.sequencePrinceUsed
-      ) {
+      const record = this.dayVoteRecord
+      if (this.step !== 'sequence-prince-decision' || !record || this.sequencePrinceUsed) {
         return false
       }
       this.saveCheckpoint()
-      const actors = activeIdentityKeysForRole(this, 'sequence_prince')
       this.addEvent('sequence-prince-decided', 'day', {
-        actorIdentityIds: actors,
+        actorIdentityIds: activeIdentityKeysForRole(this, 'sequence_prince'),
         decision: use ? 'revote' : 'keep-result',
-        originalTargetIdentityId: targetKey,
+        originalTargetIdentityIds: record.totals
+          .filter((total) => record.leadingSeats.includes(total.targetSeat))
+          .map((total) => total.targetIdentityId),
       })
-      if (use) {
-        this.sequencePrinceUsed = true
-        this.settlementWindow = null
-        this.settlementReturnStep = null
-        this.selections.exileTarget = null
-        this.selections.exileTargetIdentityKey = null
-        this.selections.exileVoterSeats = []
-        this.step = 'day-vote'
-        return true
-      }
-      return this.continueExileBeforeSettlement()
+      if (!use) return this.applyDayVote()
+      this.sequencePrinceUsed = true
+      this.dayVoteBallots = []
+      this.dayVoteRecord = null
+      this.step = 'day-vote'
+      return true
     },
     confirmIdiotReveal(reveal: boolean) {
       const targetKey = this.selections.exileTargetIdentityKey
@@ -2364,6 +2542,8 @@ export const useDualGameStore = defineStore('dual-game', {
       this.dayDeaths = []
       this.dayVoteTieCount = 0
       this.dayVoteTieCandidateSeats = []
+      this.dayVoteBallots = []
+      this.dayVoteRecord = null
     },
     finishMock() {
       this.saveCheckpoint()
@@ -2382,6 +2562,7 @@ export const useDualGameStore = defineStore('dual-game', {
       slot: DualPlayerIdentitySlot,
       roleId: DualRoleId,
       alive: boolean,
+      allowDeathSkill = false,
     ) {
       if (seat !== 1 && !this.assignments[seat]) return false
       this.saveCheckpoint()
@@ -2390,6 +2571,10 @@ export const useDualGameStore = defineStore('dual-game', {
       else this.assignments[seat]![slot] = roleId
       const identitySlot: DualIdentitySlot = seat === 1 ? 'god' : slot
       const key = dualIdentityKey(seat, identitySlot)
+      const deathSkillAllowed =
+        !alive && !this.deadIdentityKeys.includes(key) && cardHasDeathSkill(roleId)
+          ? allowDeathSkill
+          : null
       delete this.identityResources[key]
       reconcileIdentityResources(this)
       this.deadIdentityKeys = alive
@@ -2401,19 +2586,58 @@ export const useDualGameStore = defineStore('dual-game', {
         previousCardId: previous,
         cardId: roleId,
         alive,
+        deathSkillAllowed,
       })
-      if (this.identityConfirmed) {
-        const winner = determineWinner(this)
-        if (winner) {
-          this.completeGame(
-            winner,
-            winner === 'good'
-              ? { code: 'admin-all-wolves-dead' }
-              : { code: 'admin-no-gold-baby-alive' },
-          )
-        }
+      // Correcting a card that was already dead must not drop a skill it is still waiting to use.
+      const keepsWaiting = !alive && deathSkillAllowed === null && cardHasDeathSkill(roleId)
+      if (!keepsWaiting) {
+        this.deferredDeathSkillIdentityKeys = [
+          ...this.deferredDeathSkillIdentityKeys.filter((item) => item !== key),
+          ...(deathSkillAllowed ? [key] : []),
+        ]
+        this.processedDeathSkillIdentityKeys = this.processedDeathSkillIdentityKeys.filter(
+          (item) => item !== key,
+        )
       }
+      this.reviewVictoryAfterAdminUpdate(key)
+      this.startAdminFollowUps()
       return true
+    },
+    /**
+     * At night or before the dawn announcement, the normal night close and dawn steps pick up the
+     * badge and death skills. During an open day settlement, closing that window does. Otherwise
+     * they are handled right away and the match returns to the step it was on.
+     */
+    startAdminFollowUps() {
+      if (this.result || this.isNight || this.step === 'dawn') return
+      if (this.settlementWindow && this.settlementWindow.status !== 'closed') return
+      if (!this.deferredDeathSkillIdentityKeys.length && !sheriffCardIsDead(this)) return
+      this.openFollowUpWindow('admin', this.step)
+    },
+    /** An admin change can create a victory candidate or undo one; it never ends the match. */
+    reviewVictoryAfterAdminUpdate(identityKey: string) {
+      if (!this.identityConfirmed) return
+      const { good, wolf } = victoryConditions(this, deadOrDyingKeys(this))
+      const decisive = this.decisiveVictory
+      if (decisive) {
+        const stillHolds =
+          decisive.winner === 'draw' ? good && wolf : decisive.winner === 'good' ? good : wolf
+        if (stillHolds) return
+        this.decisiveVictory = null
+      }
+      if (!good && !wolf) return
+      const winner: DualCamp = good ? 'good' : 'wolf'
+      const reason: DualGameResultReason = {
+        code: winner === 'good' ? 'admin-all-wolves-dead' : 'admin-no-gold-baby-alive',
+      }
+      this.addEvent('victory-candidate', 'result', {
+        winner,
+        reason,
+        targetIdentityIds: [identityKey],
+        decidingEffectId: `admin:${identityKey}`,
+        settlementWindowId: 'admin',
+      })
+      this.markDecisiveVictory(winner, reason)
     },
     replaySameConfig() {
       const config = cloneConfig(this.config)

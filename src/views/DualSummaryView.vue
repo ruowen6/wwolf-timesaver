@@ -17,6 +17,7 @@ const result = computed(() => game.result!)
 const winnerLabel = computed(() => {
   if (game.result?.winner === 'good') return '好人阵营胜利'
   if (game.result?.winner === 'wolf') return '狼人阵营胜利'
+  if (game.result?.winner === 'third-party') return '第三方胜利'
   if (game.result?.winner === 'draw') return '本局平局'
   return '双身份演示完成'
 })
@@ -58,6 +59,7 @@ const downloadJson = () => {
       moderatorRole: game.moderatorRole,
       goldBabyMarkers: game.goldBabyMarkers,
       deadIdentityKeys: game.deadIdentityKeys,
+      decisiveVictory: game.decisiveVictory,
       settlementWindow: game.settlementWindow,
       result: game.result,
     },
@@ -150,7 +152,7 @@ const home = async () => {
             <div>
               <strong
                 >{{ renderedEvent(event).title
-                }}<em v-if="event.type === 'victory-candidate'">【决胜点】</em></strong
+                }}<em v-if="event.id === game.decisiveVictory?.eventId">【决胜点】</em></strong
               >
               <p>{{ renderedEvent(event).detail }}</p>
             </div>

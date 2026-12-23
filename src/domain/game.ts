@@ -90,6 +90,8 @@ export interface SeatView {
   number: number
   assignedRole?: RoleId
   assignedLabel?: string
+  /** Replaces the default caption, for example the ballot a seat has cast. */
+  statusLabel?: string
   dead?: boolean
   unavailableReason?: string
 }

@@ -56,7 +56,7 @@ export interface DualVictoryCandidate {
   effectOrder: number
   deathGroupId: string
   identityKeys: string[]
-  decision: 'pending' | 'continued' | 'accepted'
+  decision: 'pending' | 'continued' | 'accepted' | 'overridden'
 }
 
 export interface SettlementWindow {
@@ -297,13 +297,15 @@ export const continueSettlementAfterCandidate = (window: SettlementWindow): Sett
   return next
 }
 
-export const acceptSettlementCandidate = (window: SettlementWindow): SettlementWindow => {
-  if (window.status !== 'candidate-decision') return window
+const stopSettlementWindow = (
+  window: SettlementWindow,
+  decision: 'accepted' | 'overridden',
+): SettlementWindow => {
   const next = cloneSettlementWindow(window)
   const candidate = [...next.victoryCandidates]
     .reverse()
     .find((item) => item.decision === 'pending')
-  if (candidate) candidate.decision = 'accepted'
+  if (candidate) candidate.decision = decision
   next.effects.forEach((effect) => {
     if (effect.status === 'queued') effect.status = 'skipped'
   })
@@ -311,6 +313,13 @@ export const acceptSettlementCandidate = (window: SettlementWindow): SettlementW
   next.status = 'closed'
   return next
 }
+
+export const acceptSettlementCandidate = (window: SettlementWindow): SettlementWindow =>
+  window.status === 'candidate-decision' ? stopSettlementWindow(window, 'accepted') : window
+
+/** Stops an open window because the moderator ended the match with a different outcome. */
+export const terminateSettlementWindow = (window: SettlementWindow): SettlementWindow =>
+  window.status === 'closed' ? window : stopSettlementWindow(window, 'overridden')
 
 export const closeSettlementWindow = (window: SettlementWindow): SettlementWindow => {
   if (window.status !== 'awaiting-close') return window

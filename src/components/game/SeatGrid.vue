@@ -18,6 +18,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: number[]] }>()
 
 const isSelected = (seat: number) => props.modelValue.includes(seat)
 const seatCaption = (seat: SeatView) => {
+  if (seat.statusLabel) return seat.statusLabel
   if (seat.assignedLabel) return seat.dead ? `${seat.assignedLabel} · 离场` : seat.assignedLabel
   if (seat.dead) return '已离场'
   if (isSelected(seat.number)) return '已选择'
@@ -28,6 +29,7 @@ const seatCaption = (seat: SeatView) => {
 const seatAriaLabel = (seat: SeatView) => {
   const parts = [`${seat.number} 号座位`]
   if (seat.assignedLabel) parts.push(`身份为${seat.assignedLabel}`)
+  if (seat.statusLabel) parts.push(seat.statusLabel)
   if (seat.dead) parts.push('已离场')
   else if (seat.unavailableReason) parts.push(seat.unavailableReason)
   if (isSelected(seat.number)) parts.push('已选择')

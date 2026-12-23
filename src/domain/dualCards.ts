@@ -207,6 +207,12 @@ export const cardCategory = (roleId: DualRoleId): DualRoleCategory =>
 
 export const isCivilianCard = (roleId: DualRoleId): boolean => cardCategory(roleId) === 'civilian'
 
+/** Cards that may act when they die: hunter, wolf king and wolf beauty. */
+export const cardHasDeathSkill = (roleId: DualRoleId): boolean =>
+  dualCardById[roleId].abilityIds.some(
+    (abilityId) => abilityId === 'death-shot' || abilityId === 'wolf-beauty-death',
+  )
+
 export const isGoldBabyCombination = (
   upperRoleId: DualRoleId | null,
   lowerRoleId: DualRoleId | null,

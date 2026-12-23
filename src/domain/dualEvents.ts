@@ -4,8 +4,10 @@ import type {
   DualCardResourceId,
   DualGameResultReason,
   DualIdentitySlot,
+  DualWinner,
 } from '@/domain/dualGame'
 import type { DualDeathCause } from '@/domain/dualDeathSkills'
+import type { DualVoteRecord } from '@/domain/dualVoting'
 
 export type DualGameEventPhase = 'setup' | 'night' | 'day' | 'result' | 'admin'
 
@@ -27,6 +29,8 @@ export interface DualGameEventPayloadMap {
   'wolf-targeted': {
     actorIdentityIds: string[]
     targetIdentityId: string
+    /** The lower card killed together with the target when the moderator chose to pierce. */
+    piercedIdentityId?: string
     effectId: string
     settlementWindowId: string
   }
@@ -69,7 +73,7 @@ export interface DualGameEventPayloadMap {
   'wolf-beauty-linked': {
     actorIdentityId: string
     targetIdentityId: string | null
-    status: 'queued' | 'immune' | 'unavailable' | 'no-target'
+    status: 'queued' | 'immune' | 'unavailable' | 'no-target' | 'suppressed'
     effectId: string | null
     settlementWindowId: string
   }
@@ -126,7 +130,7 @@ export interface DualGameEventPayloadMap {
     settlementWindowId: string
   }
   'victory-decision': {
-    decision: 'continue' | 'accept'
+    decision: 'continue'
     winner: DualCamp | 'draw'
     reason: DualGameResultReason
     targetIdentityIds: string[]
@@ -156,10 +160,10 @@ export interface DualGameEventPayloadMap {
     resourceConsumptions: DualEventResourceConsumption[]
   }
   'dawn-announced': { deadIdentityIds: string[] }
+  'day-vote-recorded': DualVoteRecord
   'exile-targeted': {
     targetIdentityId: string
-    voterIdentityIds: string[]
-    crowBonusApplied: boolean
+    votes: number
     effectId: string
     settlementWindowId: string
   }
@@ -171,7 +175,8 @@ export interface DualGameEventPayloadMap {
   'sequence-prince-decided': {
     actorIdentityIds: string[]
     decision: 'revote' | 'keep-result'
-    originalTargetIdentityId: string
+    /** Empty when nobody received a vote; several cards when the vote was tied. */
+    originalTargetIdentityIds: string[]
   }
   'idiot-reveal-decided': {
     actorIdentityId: string
@@ -196,7 +201,7 @@ export interface DualGameEventPayloadMap {
     diesAfterSpeechOnRound: number
   }
   'game-completed': {
-    winner: DualCamp | 'draw'
+    winner: DualWinner
     reason: DualGameResultReason
   }
   'mock-completed': Record<string, never>
@@ -206,6 +211,8 @@ export interface DualGameEventPayloadMap {
     previousCardId: DualCardId | null
     cardId: DualCardId
     alive: boolean
+    /** The moderator's answer for a card with a death skill; null when it does not apply. */
+    deathSkillAllowed: boolean | null
   }
 }
 

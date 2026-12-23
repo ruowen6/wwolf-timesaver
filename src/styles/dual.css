@@ -548,7 +548,8 @@
   top: calc(100% + 0.6rem);
   right: 0;
   width: min(410px, calc(100vw - 2rem));
-  overflow: hidden;
+  max-height: max(20rem, calc(100dvh - 14rem));
+  overflow: hidden auto;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -600,6 +601,213 @@
   border: 2px solid var(--color-line);
   border-radius: 10px;
   background: #fff;
+}
+
+.ballot-board {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.vote-announcement {
+  min-height: 0;
+  padding: var(--space-4);
+}
+
+.vote-tally {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.ballot-board .vote-tally {
+  margin-top: 0;
+}
+
+.vote-tally ol {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vote-tally li {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--color-line);
+  border-radius: var(--radius-sm);
+}
+
+.vote-tally li.leading {
+  border-color: var(--color-sun);
+  background: rgba(255, 200, 75, 0.14);
+}
+
+.vote-tally-count {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-lg);
+}
+
+.vote-tally small,
+.vote-tally p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.ballot-backdrop {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+  display: grid;
+  align-items: end;
+  justify-items: center;
+  background: rgba(9, 21, 42, 0.45);
+}
+
+.ballot-menu {
+  display: grid;
+  width: min(480px, 100%);
+  max-height: 80dvh;
+  gap: var(--space-4);
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom));
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  color: var(--color-ink);
+  background: var(--color-surface);
+}
+
+.ballot-menu > strong {
+  font-size: var(--text-xl);
+}
+
+.ballot-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-2);
+}
+
+.ballot-options button {
+  min-height: 56px;
+  border: 2px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  color: inherit;
+  background: transparent;
+  font-size: var(--text-lg);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ballot-options button.active {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+}
+
+.ballot-options .ballot-abstain {
+  color: var(--color-muted);
+}
+
+.god-admin-skill {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 800;
+}
+
+.end-game-panel {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  color: var(--color-ink);
+  background: var(--color-surface);
+}
+
+.game-page > .end-game-panel {
+  margin-top: var(--space-4);
+}
+
+.god-toolbox-menu > .end-game-panel {
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+
+.end-game-heading {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.end-game-heading small {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.end-game-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.end-game-option,
+.pierce-toggle {
+  display: grid;
+  min-height: 52px;
+  align-content: center;
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.end-game-option--wolf {
+  border-color: var(--color-wolf);
+}
+
+.end-game-option--good {
+  border-color: var(--color-good);
+}
+
+.end-game-option--third-party {
+  border-color: var(--color-violet);
+}
+
+.end-game-option.recommended,
+.pierce-toggle.active {
+  border-color: var(--color-sun);
+  box-shadow: 0 0 0 3px rgba(255, 200, 75, 0.35);
+}
+
+.end-game-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.pierce-toggle {
+  width: 100%;
+  margin-top: var(--space-3);
+  border-color: var(--color-night-line);
+}
+
+.theme-night .end-game-panel {
+  border-color: var(--color-night-line);
+  color: var(--color-night-ink);
+  background: var(--color-night-surface);
+}
+
+.theme-night .end-game-heading small,
+.pierce-toggle small {
+  color: var(--color-night-muted);
 }
 
 .god-admin-tool {

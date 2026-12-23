@@ -6,6 +6,7 @@ import { createSettlementWindow, queueSettlementEffect } from '@/domain/dualSett
 import { firstDualBoardPreset } from '@/domain/dualBoardPresets'
 import { defaultDualConfig } from '@/mocks/dualBoard'
 import { useDualGameStore } from '@/stores/dualGame'
+import { castVotes, exileByVote } from '@/test/dualVoteHelper'
 
 const readyDemo = () => {
   const game = useDualGameStore()
@@ -101,7 +102,7 @@ describe('双身份实际角色技能', () => {
 
     expect(game.resolveSettlementUntilDecision()).toBe(true)
     expect(game.step).not.toBe('death-shot')
-    expect(game.deferredDawnShotIdentityKeys).toEqual(['5:upper'])
+    expect(game.deferredDeathSkillIdentityKeys).toEqual(['5:upper'])
     expect(game.closeSettlementWindow()).toBe(true)
     expect(game.step).toBe('dawn')
     expect(game.confirmDawn()).toBe(true)
@@ -118,13 +119,18 @@ describe('双身份实际角色技能', () => {
     const game = readyDemo()
     game.$patch({ step: 'day-vote' })
 
-    expect(game.confirmExileTie([2, 4])).toBe(true)
+    expect(castVotes(game, { 3: 2, 5: 4 })).toBe(true)
+    expect(game.confirmVoteResult()).toBe(true)
     expect(game.step).toBe('day-vote')
     expect(game.dayVoteTieCandidateSeats).toEqual([2, 4])
-    expect(game.confirmExile(3)).toBe(false)
-    expect(game.confirmExile(2, [2])).toBe(false)
+    expect(game.dayVoteVoterSeats).toEqual([1, 3, 5, 6, 7])
+    expect(castVotes(game, { 5: 3 })).toBe(false)
+    expect(
+      game.submitDayVote([1, 2, 3, 5, 6].map((voterSeat) => ({ voterSeat, targetSeat: null }))),
+    ).toBe(false)
 
-    expect(game.confirmExileTie([2, 4])).toBe(true)
+    expect(castVotes(game, { 3: 2, 5: 4 })).toBe(true)
+    expect(game.confirmVoteResult()).toBe(true)
     expect(game.step).toBe('day-result')
     expect(game.selections.exileTarget).toBeNull()
     expect(game.settlementWindow).toBeNull()
@@ -142,13 +148,13 @@ describe('双身份实际角色技能', () => {
     game.adminUpdateIdentity(3, 'upper', 'idiot', true)
     game.$patch({ step: 'day-vote' })
 
-    expect(game.confirmExile(3, [2, 4])).toBe(true)
+    expect(exileByVote(game, 3, [2, 4])).toBe(true)
     expect(game.step).toBe('sequence-prince-decision')
     expect(game.confirmSequencePrince(true)).toBe(true)
     expect(game.step).toBe('day-vote')
     expect(game.settlementWindow).toBeNull()
 
-    expect(game.confirmExile(3, [2, 4])).toBe(true)
+    expect(exileByVote(game, 3, [2, 4])).toBe(true)
     expect(game.step).toBe('idiot-reveal')
     expect(game.confirmIdiotReveal(true)).toBe(true)
     expect(game.settlementWindow?.status).toBe('awaiting-close')
@@ -162,7 +168,7 @@ describe('双身份实际角色技能', () => {
     game.adminUpdateIdentity(2, 'upper', 'bomb', true)
     game.$patch({ step: 'day-vote' })
 
-    expect(game.confirmExile(2, [3, 4])).toBe(true)
+    expect(exileByVote(game, 2, [3, 4])).toBe(true)
     expect(game.settlementWindow?.status).toBe('awaiting-close')
     expect(game.closeSettlementWindow()).toBe(true)
     expect(game.pendingBomb).toEqual({

@@ -1,5 +1,7 @@
-import type { DualGameResultReason } from '@/domain/dualGame'
+import type { DualGameResultReason, DualWinner } from '@/domain/dualGame'
 import type { DualGameEvent, DualGameEventType } from '@/domain/dualEvents'
+import type { DualVoteRecord, DualVoteTotal } from '@/domain/dualVoting'
+import { sheriffVoteWeight } from '@/domain/dualVoting'
 import { enCards } from '@/i18n/locales/en/cards'
 import { zhCNCards } from '@/i18n/locales/zh-CN/cards'
 import type { EventLocaleEntry, LocaleMessages, SupportedLocale } from '@/i18n/types'
@@ -11,7 +13,7 @@ const zhCNEvents = {
     message: '已登记{identityCount}张身份牌；金宝宝为{goldBabySeats}。',
   },
   'gold-babies-confirmed': { title: '金宝宝确认', message: '首夜确认{seats}号为金宝宝。' },
-  'wolf-targeted': { title: '狼人行动', message: '{actors}选择击杀{target}。' },
+  'wolf-targeted': { title: '狼人行动', message: '{actors}选择击杀{target}{pierced}。' },
   'wolf-passed': { title: '狼人空刀', message: '{actors}本夜空刀（{reason}）。' },
   'seer-inspected': { title: '预言家查验', message: '{actors}查验了{target}，结果为{camp}。' },
   'elder-targeted': {
@@ -67,11 +69,15 @@ const zhCNEvents = {
     message: '{actor}选择{decision}{target}。',
   },
   'dawn-announced': { title: '天亮公布', message: '本夜死亡身份：{identities}。' },
-  'exile-targeted': { title: '放逐投票', message: '{target}被锁定为放逐身份。' },
+  'day-vote-recorded': {
+    title: '放逐投票',
+    message: '{stage}：{totals}弃票：{abstained}。{announcement}。',
+  },
+  'exile-targeted': { title: '放逐目标', message: '{target}以 {votes} 票成为放逐目标。' },
   'exile-tied': { title: '放逐平票', message: '第{attempt}次投票由{targets}平票；{decision}。' },
   'sequence-prince-decided': {
     title: '定序王子',
-    message: '{actors}对原放逐目标{target}选择{decision}。',
+    message: '{actors}对原投票结果（{target}）选择{decision}。',
   },
   'idiot-reveal-decided': {
     title: '白痴翻牌',
@@ -89,11 +95,11 @@ const zhCNEvents = {
     title: '老流氓延迟死亡',
     message: '{actor}因{cause}进入延迟状态，将在第{round}天发言后死亡。',
   },
-  'game-completed': { title: '游戏结束', message: '{winner}：{reason}' },
+  'game-completed': { title: '上帝结束游戏', message: '{winner}：{reason}' },
   'mock-completed': { title: 'Mock 结束', message: '主持人手动结束 Mock；当前尚未确认自动胜利。' },
   'admin-identity-updated': {
     title: 'Super Admin 修正',
-    message: '{identity}由{previous}改为{card}，状态为{status}。',
+    message: '{identity}由{previous}改为{card}，状态为{status}{deathSkill}。',
   },
 } satisfies Record<DualGameEventType, EventLocaleEntry>
 
@@ -110,7 +116,7 @@ const enEvents = {
     title: 'Gold Babies confirmed',
     message: 'Seats {seats} were confirmed as Gold Babies.',
   },
-  'wolf-targeted': { title: 'Wolf action', message: '{actors} chose to attack {target}.' },
+  'wolf-targeted': { title: 'Wolf action', message: '{actors} chose to attack {target}{pierced}.' },
   'wolf-passed': { title: 'Wolf pass', message: '{actors} did not attack ({reason}).' },
   'seer-inspected': {
     title: 'Seer inspection',
@@ -187,14 +193,21 @@ const enEvents = {
     message: '{actor} chose to {decision}{target}.',
   },
   'dawn-announced': { title: 'Dawn', message: 'Identities that died tonight: {identities}.' },
-  'exile-targeted': { title: 'Exile vote', message: '{target} was locked as the exiled identity.' },
+  'day-vote-recorded': {
+    title: 'Exile vote',
+    message: '{stage}: {totals}Abstained: {abstained}. {announcement}.',
+  },
+  'exile-targeted': {
+    title: 'Exile target',
+    message: '{target} is up for exile with {votes} votes.',
+  },
   'exile-tied': {
     title: 'Exile tie',
     message: 'Vote {attempt} tied between {targets}; {decision}.',
   },
   'sequence-prince-decided': {
     title: 'Sequence Prince',
-    message: '{actors} chose to {decision} for the original target {target}.',
+    message: '{actors} chose to {decision} for the original result ({target}).',
   },
   'idiot-reveal-decided': {
     title: 'Idiot reveal',
@@ -212,14 +225,14 @@ const enEvents = {
     title: 'Old Rogue delayed death',
     message: '{actor} was delayed by {cause} and will die after speeches on day {round}.',
   },
-  'game-completed': { title: 'Game complete', message: '{winner}: {reason}' },
+  'game-completed': { title: 'Moderator ended the game', message: '{winner}: {reason}' },
   'mock-completed': {
     title: 'Mock complete',
     message: 'The moderator ended the mock before an automatic victory was confirmed.',
   },
   'admin-identity-updated': {
     title: 'Super Admin update',
-    message: '{identity} changed from {previous} to {card}; status: {status}.',
+    message: '{identity} changed from {previous} to {card}; status: {status}{deathSkill}.',
   },
 } satisfies Record<DualGameEventType, EventLocaleEntry>
 
@@ -238,12 +251,18 @@ export const localeMessages = {
       groupCivilianName: '平民阵营',
       groupCivilianDescription: '两个平民类别身份组成金宝宝',
       boardPresetFirst13Name: '第一套固定 13 张牌',
-      bombShotRuleRequired: '请选择炸弹死亡是否允许枪牌开枪',
-      bombShotRuleTitle: '炸弹死亡后的开枪',
-      bombShotRuleDescription: '炸弹造成的死亡是否允许猎人、狼王继续发动开枪技能',
-      bombShotRuleAria: '炸弹死亡是否允许开枪',
-      allow: '允许',
-      forbid: '禁止',
+      dawnOrderRuleTitle: '天亮时先结算开枪还是爆炸？',
+      dawnOrderRuleDescription: '昨夜死亡的猎人、狼王要开枪，同一早上炸弹也要引爆时，按这个顺序处理',
+      dawnOrderShotFirst: '先开枪',
+      dawnOrderBombFirst: '先爆炸',
+      bombSkillRuleRequired: '请选择炸弹炸死的牌是否埋没死后技能',
+      bombSkillRuleTitle: '炸弹人炸死的牌，是否埋没死后技能？',
+      bombSkillRuleDescription: '埋没后，猎人、狼王不能开枪，狼美人也不会带走被魅惑的玩家',
+      bombSkillSuppress: '埋没',
+      bombSkillKeep: '保留',
+      endGameTitle: '结束本局',
+      endGameRuling: '系统裁定',
+      endGameHint: '选择获胜方后立即结束；点错可按“上一步”撤回。',
     },
   },
   en: {
@@ -265,13 +284,20 @@ export const localeMessages = {
       groupCivilianName: 'Civilian roles',
       groupCivilianDescription: 'Two civilian-category identities form a Gold Baby',
       boardPresetFirst13Name: 'First fixed 13-card board',
-      bombShotRuleRequired: 'Choose whether a bomb death allows gun roles to shoot',
-      bombShotRuleTitle: 'Shots after a bomb death',
-      bombShotRuleDescription:
-        'Choose whether Hunter and Wolf King may shoot after dying to a bomb',
-      bombShotRuleAria: 'Whether a bomb death allows shots',
-      allow: 'Allow',
-      forbid: 'Forbid',
+      dawnOrderRuleTitle: 'At dawn, settle shots or the bomb first?',
+      dawnOrderRuleDescription:
+        'Applies when a card that died at night may shoot on the same morning the bomb goes off',
+      dawnOrderShotFirst: 'Shots first',
+      dawnOrderBombFirst: 'Bomb first',
+      bombSkillRuleRequired: 'Choose whether bomb deaths suppress death skills',
+      bombSkillRuleTitle: 'Do bomb deaths suppress death skills?',
+      bombSkillRuleDescription:
+        'When suppressed, Hunter and Wolf King cannot shoot and Wolf Beauty takes nobody with her',
+      bombSkillSuppress: 'Suppress',
+      bombSkillKeep: 'Keep',
+      endGameTitle: 'End the game',
+      endGameRuling: 'System ruling',
+      endGameHint: 'Choosing a winner ends the game at once. Use Back to undo a mistake.',
     },
   },
 } satisfies Record<SupportedLocale, LocaleMessages>
@@ -290,6 +316,51 @@ const list = (items: string[], locale: SupportedLocale, context: DualEventRender
 const cardName = (cardId: keyof typeof zhCNCards, locale: SupportedLocale) =>
   localeMessages[locale].cards[cardId].name
 
+export const renderWinner = (winner: DualWinner, locale: SupportedLocale): string =>
+  ({
+    good: locale === 'zh-CN' ? '好人胜利' : 'Good wins',
+    wolf: locale === 'zh-CN' ? '狼人胜利' : 'Wolves win',
+    'third-party': locale === 'zh-CN' ? '第三方胜利' : 'Third party wins',
+    draw: locale === 'zh-CN' ? '本局平局' : 'Draw',
+  })[winner]
+
+/** Who voted for one target, for example 「2号、3号（警长 1.5 票）、乌鸦 +1 票」. */
+export const renderVoteVoters = (total: DualVoteTotal, locale: SupportedLocale): string => {
+  const zh = locale === 'zh-CN'
+  const voters = total.voterSeats.map((seat) => {
+    const label = zh ? `${seat}号` : `seat ${seat}`
+    if (seat !== total.sheriffVoterSeat) return label
+    return zh ? `${label}（警长 ${sheriffVoteWeight} 票）` : `${label} (sheriff, ${sheriffVoteWeight})`
+  })
+  const crow = total.crowBonus
+    ? [zh ? `乌鸦 +${total.crowBonus} 票` : `crow +${total.crowBonus}`]
+    : []
+  return [...voters, ...crow].join(zh ? '、' : ', ')
+}
+
+/** The line the moderator reads out after a vote. */
+export const renderVoteAnnouncement = (record: DualVoteRecord, locale: SupportedLocale): string => {
+  const zh = locale === 'zh-CN'
+  const votes = record.totals[0]?.votes ?? 0
+  if (record.outcome === 'no-votes') return zh ? '无人得票，无人出局' : 'No votes; nobody is exiled'
+  if (record.outcome === 'exile') {
+    return zh
+      ? `${record.leadingSeats[0]} 号 ${votes} 票出局`
+      : `Seat ${record.leadingSeats[0]} is out with ${votes} votes`
+  }
+  const seats = record.leadingSeats
+    .map((seat) => (zh ? `${seat} 号` : `seat ${seat}`))
+    .join(zh ? '、' : ', ')
+  if (record.stage === 'pk') {
+    return zh
+      ? `${seats}各 ${votes} 票，再次平票，无人出局`
+      : `Tied again at ${votes} votes: ${seats}; nobody is exiled`
+  }
+  return zh
+    ? `${seats}各 ${votes} 票平票，进入 PK`
+    : `Tied at ${votes} votes: ${seats}; tie-break vote next`
+}
+
 export const renderGameResultReason = (
   reason: DualGameResultReason,
   locale: SupportedLocale,
@@ -305,6 +376,10 @@ export const renderGameResultReason = (
   switch (reason.code) {
     case 'manual-mock-complete':
       return locale === 'zh-CN' ? '主持人手动结束 Mock。' : 'The moderator ended the mock.'
+    case 'moderator-decision':
+      return locale === 'zh-CN'
+        ? '由上帝直接判定本局结果。'
+        : 'The moderator decided the outcome.'
     case 'all-wolves-dead':
       return locale === 'zh-CN'
         ? `${effect[reason.effectType]}结算后，所有狼人身份均已死亡。`
@@ -354,6 +429,9 @@ const eventParams = (
       return {
         actors: identities(event.payload.actorIdentityIds),
         target: identity(event.payload.targetIdentityId),
+        pierced: event.payload.piercedIdentityId
+          ? `${local('，并刀穿', ' and pierced through to ')}${identity(event.payload.piercedIdentityId)}`
+          : '',
       }
     case 'wolf-passed':
       return {
@@ -416,6 +494,7 @@ const eventParams = (
           immune: local('老流氓免疫', 'immune'),
           unavailable: local('目标已失效', 'target unavailable'),
           'no-target': local('未选择魅惑目标', 'no charm target'),
+          suppressed: local('死于炸弹，技能已埋没', 'suppressed by the bomb'),
         }[event.payload.status],
       }
     case 'crow-targeted':
@@ -490,10 +569,7 @@ const eventParams = (
       }
     case 'victory-decision':
       return {
-        decision:
-          event.payload.decision === 'accept'
-            ? local('结束游戏', 'end the game')
-            : local('继续结算', 'continue settlement'),
+        decision: local('继续结算', 'continue settlement'),
         reason: renderGameResultReason(event.payload.reason, locale),
       }
     case 'settlement-closed':
@@ -531,8 +607,28 @@ const eventParams = (
       }
     case 'dawn-announced':
       return { identities: identities(event.payload.deadIdentityIds) }
+    case 'day-vote-recorded':
+      return {
+        stage:
+          event.payload.stage === 'pk'
+            ? local('PK 重投', 'Tie-break vote')
+            : local('第一次投票', 'First vote'),
+        totals: event.payload.totals
+          .map((total) =>
+            local(
+              `${identity(total.targetIdentityId)} ${total.votes} 票（${renderVoteVoters(total, locale)}）；`,
+              `${identity(total.targetIdentityId)} ${total.votes} (${renderVoteVoters(total, locale)}); `,
+            ),
+          )
+          .join(''),
+        abstained: seatList(event.payload.abstainedSeats),
+        announcement: renderVoteAnnouncement(event.payload, locale),
+      }
     case 'exile-targeted':
-      return { target: identity(event.payload.targetIdentityId) }
+      return {
+        target: identity(event.payload.targetIdentityId),
+        votes: event.payload.votes,
+      }
     case 'exile-tied':
       return {
         attempt: event.payload.attempt,
@@ -545,7 +641,9 @@ const eventParams = (
     case 'sequence-prince-decided':
       return {
         actors: identities(event.payload.actorIdentityIds),
-        target: identity(event.payload.originalTargetIdentityId),
+        target: event.payload.originalTargetIdentityIds.length
+          ? identities(event.payload.originalTargetIdentityIds)
+          : local('无人得票', 'no votes'),
         decision:
           event.payload.decision === 'revote'
             ? local('发动技能并重新投票', 'rewind and revote')
@@ -578,12 +676,7 @@ const eventParams = (
       }
     case 'game-completed':
       return {
-        winner:
-          event.payload.winner === 'draw'
-            ? local('本局平局', 'Draw')
-            : event.payload.winner === 'good'
-              ? local('好人胜利', 'Good wins')
-              : local('狼人胜利', 'Wolves win'),
+        winner: renderWinner(event.payload.winner, locale),
         reason: renderGameResultReason(event.payload.reason, locale),
       }
     case 'mock-completed':
@@ -596,6 +689,12 @@ const eventParams = (
           : local('空', 'empty'),
         card: cardName(event.payload.cardId, locale),
         status: event.payload.alive ? local('存活', 'alive') : local('死亡', 'dead'),
+        deathSkill:
+          event.payload.deathSkillAllowed === null
+            ? ''
+            : event.payload.deathSkillAllowed
+              ? local('，允许发动死后技能', '; death skill allowed')
+              : local('，不允许发动死后技能', '; death skill not allowed'),
       }
     default:
       return assertNever(event)

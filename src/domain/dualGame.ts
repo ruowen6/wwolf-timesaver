@@ -24,6 +24,8 @@ export type DualRoleId = DualCardId
 export type DualPlayerIdentitySlot = 'upper' | 'lower'
 export type DualIdentitySlot = DualPlayerIdentitySlot | 'god'
 export type DualCamp = 'good' | 'wolf'
+/** Outcomes the moderator can end a match with. */
+export type DualWinner = DualCamp | 'third-party' | 'draw'
 export type DualRoleCategory = 'civilian' | 'divine' | 'wolf'
 export type DualAbilityId =
   | 'wolf-team-action'
@@ -86,11 +88,14 @@ export interface DualMatchVariantDraft {
   witchFirstNightSelfSave: boolean
   witchLaterSelfSave: boolean
   witchCanUseBothPotions: boolean
-  bombDeathAllowsShot: boolean | null
+  /** When both are due at dawn, settle the bomb before the shots of cards that died at night. */
+  bombBeforeDawnShots: boolean
+  /** Whether a card killed by the bomb may still use its death skill (shot, charm link). */
+  bombDeathAllowsSkills: boolean | null
 }
 
-export interface DualMatchVariants extends Omit<DualMatchVariantDraft, 'bombDeathAllowsShot'> {
-  bombDeathAllowsShot: boolean
+export interface DualMatchVariants extends Omit<DualMatchVariantDraft, 'bombDeathAllowsSkills'> {
+  bombDeathAllowsSkills: boolean
 }
 
 export interface DualGameConfig {
@@ -105,10 +110,10 @@ export interface DualGameConfig {
 }
 
 export const confirmMatchVariants = (draft: DualMatchVariantDraft): DualMatchVariants => {
-  if (draft.bombDeathAllowsShot === null) {
-    throw new Error('bombDeathAllowsShot must be selected before confirming a match')
+  if (draft.bombDeathAllowsSkills === null) {
+    throw new Error('bombDeathAllowsSkills must be selected before confirming a match')
   }
-  return { ...draft, bombDeathAllowsShot: draft.bombDeathAllowsShot }
+  return { ...draft, bombDeathAllowsSkills: draft.bombDeathAllowsSkills }
 }
 
 export interface DualSeatAssignment {
@@ -151,6 +156,7 @@ export type DualGameStep =
   | 'bomb-resolve'
   | 'old-rogue-resolve'
   | 'day-vote'
+  | 'vote-result'
   | 'sequence-prince-decision'
   | 'idiot-reveal'
   | 'day-result'
@@ -188,7 +194,7 @@ export interface DualIdentityDeath {
 }
 
 export interface DualGameResult {
-  winner: DualCamp | 'draw' | 'ongoing'
+  winner: DualWinner | 'ongoing'
   reason: DualGameResultReason
   rounds: number
   events: DualGameEvent[]
@@ -196,6 +202,7 @@ export interface DualGameResult {
 
 export type DualGameResultReason =
   | { code: 'manual-mock-complete' }
+  | { code: 'moderator-decision' }
   | {
       code: 'all-wolves-dead'
       effectType: 'wolf-attack' | 'poison' | 'exile' | 'shot' | 'bomb' | 'charm'
@@ -210,6 +217,16 @@ export type DualGameResultReason =
     }
   | { code: 'admin-all-wolves-dead' }
   | { code: 'admin-no-gold-baby-alive' }
+
+/**
+ * The first victory condition reached. Later candidates never replace it, even when the
+ * moderator keeps the match going past this point.
+ */
+export interface DualDecisiveVictory {
+  eventId: string
+  winner: DualCamp | 'draw'
+  reason: DualGameResultReason
+}
 
 export const dualIdentityKey = (seat: number, slot: DualIdentitySlot) => `${seat}:${slot}`
 

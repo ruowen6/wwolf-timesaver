@@ -32,12 +32,18 @@ export interface DualUiMessages {
   groupCivilianName: string
   groupCivilianDescription: string
   boardPresetFirst13Name: string
-  bombShotRuleRequired: string
-  bombShotRuleTitle: string
-  bombShotRuleDescription: string
-  bombShotRuleAria: string
-  allow: string
-  forbid: string
+  dawnOrderRuleTitle: string
+  dawnOrderRuleDescription: string
+  dawnOrderShotFirst: string
+  dawnOrderBombFirst: string
+  bombSkillRuleRequired: string
+  bombSkillRuleTitle: string
+  bombSkillRuleDescription: string
+  bombSkillSuppress: string
+  bombSkillKeep: string
+  endGameTitle: string
+  endGameRuling: string
+  endGameHint: string
 }
 
 export interface LocaleMessages {
