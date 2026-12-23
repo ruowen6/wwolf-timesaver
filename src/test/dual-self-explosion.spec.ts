@@ -140,6 +140,29 @@ describe('狼人自爆规则', () => {
     expect(game.isPlayerOut(1)).toBe(true)
   })
 
+  it('1 号上帝的普狼也能在竞选发言时自爆，之后照常恢复竞选', () => {
+    const game = readyFixed({
+      round: 1,
+      moderatorRole: 'wolf',
+      assignments: {
+        2: { upper: 'wolf_king', lower: 'crow' },
+        3: { upper: 'seer', lower: 'old_rogue' },
+      },
+    })
+    playNight(game)
+    game.resolveNight()
+    game.confirmSheriffSignup([3, 4])
+    expect(game.selfExplodeSeats).toEqual([1])
+    explode(game, 1, 4)
+    expect(game.isPlayerOut(1)).toBe(true)
+    expect(game.step).toBe('night-intro')
+    nextMorning(game)
+    expect(game.step).toBe('sheriff-election')
+    expect(game.sheriffElection).toMatchObject({ stage: 'speeches', explodedSeats: [1] })
+    expect(game.sheriffCandidateSeats).toEqual([3, 4])
+    expect(game.selfExplodeSeats).toEqual([])
+  })
+
   it('下牌普狼没启用时不能自爆，启用后可以', () => {
     const lower = { 2: { upper: 'crow', lower: 'wolf' } } as const
     expect(daySpeech({ assignments: lower }).selfExplodeSeats).toEqual([])
@@ -179,7 +202,12 @@ describe('狼人自爆规则', () => {
     day.confirmDaySpeeches()
     expect(day.step).toBe('day-vote')
     expect(day.selfExplode(2, null)).toBe(false)
-    castVotes(day, { 2: 3 })
+    castVotes(day, { 2: 3, 3: 4 })
+    expect(day.selfExplode(2, null)).toBe(false)
+    // 放逐平票后的 PK 也算已经进入投票节点（2026-12-23 暂定）。
+    expect(day.confirmVoteResult()).toBe(true)
+    expect(day.dayVoteTieCandidateSeats).toEqual([3, 4])
+    expect(day.selfExplodeSeats).toEqual([])
     expect(day.selfExplode(2, null)).toBe(false)
   })
 

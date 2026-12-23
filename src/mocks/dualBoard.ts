@@ -40,6 +40,8 @@ export const defaultDualConfig: DualGameConfig = {
     sheriffSpeechesWhenAllRun: true,
     laterNightPoisonAllowsShot: false,
     silenceCarriesOver: true,
+    wolfBeautyMayRepeatCharm: true,
+    charmDeathAllowsShot: false,
   },
 }
 

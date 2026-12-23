@@ -14,6 +14,7 @@ const canShoot = (
     skill,
     causes,
     bombAllowsShot: false,
+    charmAllowsShot: false,
     adminAllowsShot: null,
     ...overrides,
   })
@@ -34,9 +35,15 @@ describe('枪械死亡技能资格', () => {
     expect(canShoot('hunter', ['bomb'], { bombAllowsShot: true })).toBe(true)
   })
 
-  it('枪击死亡继续连锁，魅惑死亡阻断连锁', () => {
+  it('枪击死亡继续连锁，魅惑死亡按本局配置决定，中毒始终禁枪', () => {
     expect(canShoot('wolf-king', ['shot'])).toBe(true)
-    expect(canShoot('hunter', ['charm'])).toBe(false)
+    for (const skill of ['hunter', 'wolf-king'] as const) {
+      expect(canShoot(skill, ['charm'])).toBe(false)
+      expect(canShoot(skill, ['wolf-attack', 'charm'])).toBe(false)
+      expect(canShoot(skill, ['charm'], { charmAllowsShot: true })).toBe(true)
+      expect(canShoot(skill, ['poison', 'charm'], { charmAllowsShot: true })).toBe(false)
+    }
+    expect(canShoot('white-wolf-king', ['charm'], { charmAllowsShot: true })).toBe(false)
   })
 
   it('骑士决斗禁用狼王死亡技能', () => {

@@ -96,6 +96,8 @@ describe('双身份本地化与结构化存档', () => {
         sheriffSpeechesWhenAllRun: true,
         laterNightPoisonAllowsShot: false,
         silenceCarriesOver: true,
+        wolfBeautyMayRepeatCharm: true,
+        charmDeathAllowsShot: false,
       }),
     ).toThrow(/bombDeathAllowsSkills/)
   })

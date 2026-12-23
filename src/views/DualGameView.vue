@@ -322,7 +322,7 @@ const prompt = computed(() => {
       eyebrow: `第 ${game.round} 夜 · 狼美人`,
       title: game.isRoleActive('wolf_beauty') ? '选择魅惑目标' : '本夜没有生效狼美人',
       prompt: '狼美人死亡时，前一夜的魅惑目标将依次殉情死亡。',
-      instruction: '可以空选；被魅惑连带的猎人或狼王不能开枪，老流氓免疫。',
+      instruction: `可以空选，也可以选狼队友；选自己等于空魅。${game.config.variants.wolfBeautyMayRepeatCharm ? '' : '本局不能连续两夜魅惑同一玩家。'}被魅惑连带的猎人或狼王${game.config.variants.charmDeathAllowsShot ? '可以' : '不能'}开枪，老流氓免疫。`,
       tone: 'night',
     },
     seer: {
@@ -771,7 +771,9 @@ const continueStep = async () => {
       break
     }
     case 'wolf-beauty-charm':
-      game.confirmWolfBeautyCharm(selectedSeat())
+      if (!game.confirmWolfBeautyCharm(selectedSeat())) {
+        error.value = '本局设置为狼美人不能连续两夜魅惑同一玩家。'
+      }
       break
     case 'seer': {
       if (!game.isRoleActive('seer')) game.skipInactiveRole('seer')

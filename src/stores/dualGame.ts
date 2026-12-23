@@ -615,6 +615,7 @@ const eligibleDeathShotIdentityKeysFor = (state: DualGameState): string[] => {
         skill: roleId === 'hunter' ? 'hunter' : 'wolf-king',
         causes: [...death.causes, ...otherNightCauses],
         bombAllowsShot: state.config.variants.bombDeathAllowsSkills,
+        charmAllowsShot: state.config.variants.charmDeathAllowsShot,
         adminAllowsShot: null,
       })
     ) {
@@ -657,6 +658,22 @@ const nextWolfBeautyDeathIdentityKeyFor = (state: DualGameState): string | null 
     ) ??
     null
   )
+}
+
+/**
+ * The charm takes the card that is in play when Wolf Beauty dies. If the charmed card was already
+ * gone by then, that is the player's lower card, once it has been enabled.
+ */
+const charmVictimIdentityKeyFor = (state: DualGameState, charmedKey: string): string => {
+  const charmed = parseIdentityKey(charmedKey)
+  if (
+    !charmed ||
+    !state.deadIdentityKeys.includes(charmedKey) ||
+    state.settlementWindow?.committedIdentityKeys.includes(charmedKey)
+  ) {
+    return charmedKey
+  }
+  return targetIdentityKey(state, charmed.seat) ?? charmedKey
 }
 
 const identityValidationErrors = (state: DualGameState) => {
@@ -1509,6 +1526,17 @@ export const useDualGameStore = defineStore('dual-game', {
       const actorIdentityKeys = activeIdentityKeysForRole(this, 'wolf_beauty')
       const targetKey = seat ? targetIdentityKey(this, seat) : null
       if (seat && (!targetKey || actorIdentityKeys.length === 0)) return false
+      if (
+        seat &&
+        !this.config.variants.wolfBeautyMayRepeatCharm &&
+        // A night without a charm clears the entry, so this is always last night's target.
+        actorIdentityKeys.some(
+          (identityKey) =>
+            parseIdentityKey(this.wolfBeautyCharmTargets[identityKey] ?? '')?.seat === seat,
+        )
+      ) {
+        return false
+      }
       this.saveCheckpoint()
       this.selections.wolfBeautyCharmTarget = seat
       this.selections.wolfBeautyCharmTargetIdentityKey = targetKey
@@ -2020,7 +2048,12 @@ export const useDualGameStore = defineStore('dual-game', {
       let wolfBeautyIdentityKey = nextWolfBeautyDeathIdentityKeyFor(this)
       while (wolfBeautyIdentityKey) {
         this.processedDeathSkillIdentityKeys.push(wolfBeautyIdentityKey)
-        const targetKey = this.wolfBeautyCharmTargets[wolfBeautyIdentityKey] ?? null
+        const charmedKey = this.wolfBeautyCharmTargets[wolfBeautyIdentityKey] ?? null
+        const charmedSelf =
+          charmedKey !== null &&
+          parseIdentityKey(charmedKey)?.seat === parseIdentityKey(wolfBeautyIdentityKey)?.seat
+        const targetKey =
+          charmedKey && !charmedSelf ? charmVictimIdentityKeyFor(this, charmedKey) : charmedKey
         const targetUnavailable = Boolean(
           targetKey &&
           (this.deadIdentityKeys.includes(targetKey) ||
@@ -2038,7 +2071,8 @@ export const useDualGameStore = defineStore('dual-game', {
         )
         let effectId: string | null = null
         let status: DualGameEventPayloadMap['wolf-beauty-linked']['status'] = 'no-target'
-        if (targetKey && skillSuppressed) status = 'suppressed'
+        if (charmedSelf) status = 'self'
+        else if (targetKey && skillSuppressed) status = 'suppressed'
         else if (targetKey && !targetUnavailable && !targetImmune) {
           effectId = `${this.settlementWindow.id}:charm:${this.settlementWindow.effects.length + 1}`
           const night = this.settlementWindow.pendingDeaths.find(

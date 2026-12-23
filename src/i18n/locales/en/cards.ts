@@ -19,9 +19,9 @@ export const enCards = {
   wolf_beauty: {
     name: 'Wolf Beauty',
     shortLabel: 'WB',
-    summary: 'Joins the wolf team and reserves a linked-death extension.',
+    summary: 'Joins the wolf team and charms one player a night, who dies with her.',
     rulesText:
-      'The normal wolf action is registered. Charm and linked-death details remain unconfirmed and are not inferred.',
+      'After the wolf attack she may charm one player, wolves included. When she dies, that player’s card in play dies too, except when she dies in a knight duel. The match configuration decides whether a hunter or wolf king taken this way may shoot; by default they may not. Charming herself has no effect. Cannot attack herself or self-explode.',
   },
   wolf_king: {
     name: 'Wolf King',

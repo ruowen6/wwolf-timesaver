@@ -272,8 +272,8 @@ const confirmSetup = async () => {
         <details class="rule-cluster" open>
           <summary>
             <span class="rule-role-mark">狼</span>
-            <span><strong>狼人阵营</strong><small>双狼与击穿规则</small></span>
-            <b>1 项</b>
+            <span><strong>狼人阵营</strong><small>刀穿与狼美人规则</small></span>
+            <b>3 项</b>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5" /></svg>
           </summary>
           <div class="rule-list">
@@ -296,6 +296,54 @@ const confirmSetup = async () => {
                   @click="setBoolean('wolfPiercing', false)"
                 >
                   关闭
+                </button>
+              </div>
+            </div>
+            <div class="rule-row">
+              <div>
+                <strong>{{ ui.charmRepeatRuleTitle }}</strong
+                ><small>{{ ui.charmRepeatRuleDescription }}</small>
+              </div>
+              <div class="segment-control" role="group" :aria-label="ui.charmRepeatRuleTitle">
+                <button
+                  type="button"
+                  data-testid="charm-repeat-allowed"
+                  :class="{ active: rules.wolfBeautyMayRepeatCharm }"
+                  @click="setBoolean('wolfBeautyMayRepeatCharm', true)"
+                >
+                  {{ ui.charmRepeatAllowed }}
+                </button>
+                <button
+                  type="button"
+                  data-testid="charm-repeat-forbidden"
+                  :class="{ active: !rules.wolfBeautyMayRepeatCharm }"
+                  @click="setBoolean('wolfBeautyMayRepeatCharm', false)"
+                >
+                  {{ ui.charmRepeatForbidden }}
+                </button>
+              </div>
+            </div>
+            <div class="rule-row">
+              <div>
+                <strong>{{ ui.charmShotRuleTitle }}</strong
+                ><small>{{ ui.charmShotRuleDescription }}</small>
+              </div>
+              <div class="segment-control" role="group" :aria-label="ui.charmShotRuleTitle">
+                <button
+                  type="button"
+                  data-testid="charm-shot-allowed"
+                  :class="{ active: rules.charmDeathAllowsShot }"
+                  @click="setBoolean('charmDeathAllowsShot', true)"
+                >
+                  {{ ui.charmShotAllowed }}
+                </button>
+                <button
+                  type="button"
+                  data-testid="charm-shot-forbidden"
+                  :class="{ active: !rules.charmDeathAllowsShot }"
+                  @click="setBoolean('charmDeathAllowsShot', false)"
+                >
+                  {{ ui.charmShotForbidden }}
                 </button>
               </div>
             </div>

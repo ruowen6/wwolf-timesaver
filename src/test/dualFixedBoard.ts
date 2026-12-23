@@ -122,7 +122,7 @@ export const playNight = (game: Game, plan: NightPlan = {}, stopAt: string = 'ni
         game.confirmGravediggerInfo()
         break
       case 'seer':
-        if (game.isRoleActive('seer')) game.confirmSeerTarget(1)
+        if (game.isRoleActive('seer')) game.confirmSeerTarget(game.isPlayerOut(1) ? 4 : 1)
         else game.skipInactiveRole('seer')
         break
       case 'seer-result':

@@ -8,7 +8,7 @@ import type { DualGameState, DualSnapshot } from '@/stores/dualGame'
 
 export const dualSaveKey = 'wwolf-timesaver:dual-game'
 /** Raise this whenever saved games of the previous shape can no longer be resumed correctly. */
-export const dualSaveVersion = 3
+export const dualSaveVersion = 4
 /** Undo steps kept when the browser refuses to store the full history. */
 const trimmedHistoryLength = 20
 
@@ -207,6 +207,12 @@ const upgradeFromVersion2 = (state: UnknownRecord, template: DualGameState) => {
   addVariants(state, { laterNightPoisonAllowsShot, silenceCarriesOver })
 }
 
+/** Version 3 always allowed charming the same player again and never a shot after a charm death. */
+const upgradeFromVersion3 = (state: UnknownRecord, template: DualGameState) => {
+  const { wolfBeautyMayRepeatCharm, charmDeathAllowsShot } = template.config.variants
+  addVariants(state, { wolfBeautyMayRepeatCharm, charmDeathAllowsShot })
+}
+
 /** Reads a saved game. `template` is a fresh initial state that defines the expected shape. */
 export const parseDualSave = (json: string, template: DualGameState): DualSaveReadResult => {
   try {
@@ -216,6 +222,7 @@ export const parseDualSave = (json: string, template: DualGameState): DualSaveRe
     if (isRecord(file.state)) {
       if (file.version < 2) upgradeFromVersion1(file.state, template)
       if (file.version < 3) upgradeFromVersion2(file.state, template)
+      if (file.version < 4) upgradeFromVersion3(file.state, template)
     }
     requireValid(typeof file.savedAt === 'string' && Array.isArray(file.events))
     const events = file.events as DualGameEvent[]

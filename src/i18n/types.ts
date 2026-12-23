@@ -59,6 +59,14 @@ export interface DualUiMessages {
   silenceCarryRuleDescription: string
   silenceCarryOn: string
   silenceCarryOff: string
+  charmRepeatRuleTitle: string
+  charmRepeatRuleDescription: string
+  charmRepeatAllowed: string
+  charmRepeatForbidden: string
+  charmShotRuleTitle: string
+  charmShotRuleDescription: string
+  charmShotAllowed: string
+  charmShotForbidden: string
   endGameTitle: string
   endGameRuling: string
   endGameHint: string

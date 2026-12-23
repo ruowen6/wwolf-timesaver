@@ -74,7 +74,7 @@ export interface DualGameEventPayloadMap {
   'wolf-beauty-linked': {
     actorIdentityId: string
     targetIdentityId: string | null
-    status: 'queued' | 'immune' | 'unavailable' | 'no-target' | 'suppressed'
+    status: 'queued' | 'immune' | 'unavailable' | 'no-target' | 'self' | 'suppressed'
     effectId: string | null
     settlementWindowId: string
   }

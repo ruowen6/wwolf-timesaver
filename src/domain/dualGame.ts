@@ -103,6 +103,10 @@ export interface DualMatchVariantDraft {
   laterNightPoisonAllowsShot: boolean
   /** Whether a silence still applies the next day when the election was cut short. */
   silenceCarriesOver: boolean
+  /** Whether Wolf Beauty may charm the same player on two consecutive nights. */
+  wolfBeautyMayRepeatCharm: boolean
+  /** Whether a hunter or wolf king who dies with Wolf Beauty through her charm may still shoot. */
+  charmDeathAllowsShot: boolean
 }
 
 export interface DualMatchVariants extends Omit<DualMatchVariantDraft, 'bombDeathAllowsSkills'> {

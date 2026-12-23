@@ -29,27 +29,35 @@ export interface DualShotTriggerContext {
   skill: DualShotSkill
   causes: DualDeathCause[]
   bombAllowsShot: boolean
+  charmAllowsShot: boolean
   adminAllowsShot: boolean | null
 }
 
 /**
  * Determines whether a gun-style death skill may trigger for one identity death.
- * All contributing causes are considered; poison and charm suppress the trigger.
+ * All contributing causes are considered; poison always suppresses the trigger.
  */
 export const canTriggerShotSkill = ({
   skill,
   causes,
   bombAllowsShot,
+  charmAllowsShot,
   adminAllowsShot,
 }: DualShotTriggerContext): boolean => {
   const causeSet = new Set(causes)
 
   if (causeSet.has('admin-forced')) return adminAllowsShot === true
   if (skill === 'white-wolf-king') return causeSet.has('self-explode')
-  if (causeSet.has('poison') || causeSet.has('charm')) return false
+  if (causeSet.has('poison')) return false
+  if (causeSet.has('charm') && !charmAllowsShot) return false
   if (causeSet.has('self-explode')) return false
   if (causeSet.has('knight-duel') && skill === 'wolf-king') return false
   if (causeSet.has('bomb')) return bombAllowsShot
 
-  return causeSet.has('wolf-attack') || causeSet.has('exile') || causeSet.has('shot')
+  return (
+    causeSet.has('wolf-attack') ||
+    causeSet.has('exile') ||
+    causeSet.has('shot') ||
+    causeSet.has('charm')
+  )
 }
