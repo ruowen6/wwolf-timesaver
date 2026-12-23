@@ -3,30 +3,32 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppButton from '@/components/common/AppButton.vue'
 import DualVoteTally from '@/components/dual/DualVoteTally.vue'
 import SeatGrid from '@/components/game/SeatGrid.vue'
-import type { DualBallot } from '@/domain/dualVoting'
+import type { DualBallot, DualVoteCount } from '@/domain/dualVoting'
 import type { SeatView } from '@/domain/game'
-import { useDualGameStore } from '@/stores/dualGame'
 
-const props = defineProps<{ modelValue: DualBallot[]; describedBy?: string }>()
+const props = defineProps<{
+  modelValue: DualBallot[]
+  /** Every seat at the table; voters are relabelled with the ballot they have cast. */
+  seats: SeatView[]
+  voterSeats: number[]
+  candidateSeats: number[]
+  /** The live count of the ballots entered so far. */
+  tally: DualVoteCount
+  centerLabel: string
+  describedBy?: string
+}>()
 const emit = defineEmits<{ 'update:modelValue': [value: DualBallot[]] }>()
 
-const game = useDualGameStore()
 const openVoter = ref<number | null>(null)
 const menu = ref<HTMLElement | null>(null)
 
 const ballotOf = (seat: number) => props.modelValue.find((ballot) => ballot.voterSeat === seat)
-const missingSeats = computed(() => game.dayVoteVoterSeats.filter((seat) => !ballotOf(seat)))
-const tally = computed(() => game.tallyBallots(props.modelValue))
+const missingSeats = computed(() => props.voterSeats.filter((seat) => !ballotOf(seat)))
 
 const seatViews = computed<SeatView[]>(() =>
-  game.seats.map((number) => {
-    if (!game.activeIdentityBySeat(number)) return { number, dead: true }
-    if (number === 1) return { number, statusLabel: '不投票', unavailableReason: '上帝不投票' }
-    if (!game.dayVoteVoterSeats.includes(number)) {
-      return game.seatCanVote(number)
-        ? { number, statusLabel: 'PK 台', unavailableReason: 'PK 台上的玩家不能投票' }
-        : { number, statusLabel: '无投票权', unavailableReason: '白痴翻牌后已失去投票权' }
-    }
+  props.seats.map((seat) => {
+    const { number } = seat
+    if (!props.voterSeats.includes(number)) return seat
     const ballot = ballotOf(number)
     if (!ballot) return { number, statusLabel: '未投' }
     return {
@@ -38,7 +40,7 @@ const seatViews = computed<SeatView[]>(() =>
 
 /** Moves on to the next seat without a ballot, so a round of votes is one tap per player. */
 const nextMissingSeat = (after: number, recorded: DualBallot[]) => {
-  const open = game.dayVoteVoterSeats.filter(
+  const open = props.voterSeats.filter(
     (seat) => !recorded.some((ballot) => ballot.voterSeat === seat),
   )
   return open.find((seat) => seat > after) ?? open[0] ?? null
@@ -80,8 +82,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     <div class="control-heading">
       <strong>点击玩家，记录她投给谁</strong>
       <span data-testid="dual-ballot-progress">
-        已记录 {{ game.dayVoteVoterSeats.length - missingSeats.length }} /
-        {{ game.dayVoteVoterSeats.length }} 人
+        已记录 {{ voterSeats.length - missingSeats.length }} / {{ voterSeats.length }} 人
       </span>
     </div>
     <SeatGrid
@@ -89,7 +90,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       :seats="seatViews"
       label="选择投票的玩家"
       layout="round-table"
-      center-label="放逐投票"
+      :center-label="centerLabel"
       :described-by="describedBy"
       @update:model-value="openVoter = $event[0] ?? null"
     />
@@ -117,7 +118,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           <strong>{{ openVoter }} 号投给谁？</strong>
           <div class="ballot-options">
             <button
-              v-for="seat in game.dayVoteCandidateSeats"
+              v-for="seat in candidateSeats"
               :key="seat"
               type="button"
               :class="{ active: ballotOf(openVoter)?.targetSeat === seat }"

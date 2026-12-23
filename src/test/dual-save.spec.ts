@@ -8,7 +8,7 @@ import { dualSaveKey, dualSaveVersion, serializeDualSave } from '@/services/dual
 import { useDualGameStore } from '@/stores/dualGame'
 import { startDualAutosave, useDualSaveStore } from '@/stores/dualSave'
 import { useGameStore } from '@/stores/game'
-import { castVotes } from '@/test/dualVoteHelper'
+import { castVotes, electSheriff } from '@/test/dualVoteHelper'
 import { mountView } from '@/test/viewHarness'
 import DualGameView from '@/views/DualGameView.vue'
 import DualSetupView from '@/views/DualSetupView.vue'
@@ -47,7 +47,7 @@ const playToFirstVote = (game: Game) => {
   game.registerRole('elder', ['6:lower'])
   game.skipInactiveRole('elder')
   game.resolveNight()
-  game.confirmSheriff(4)
+  electSheriff(game, 4)
   game.closeSettlementWindow()
   game.confirmDawn()
   expect(game.step).toBe('day-vote')

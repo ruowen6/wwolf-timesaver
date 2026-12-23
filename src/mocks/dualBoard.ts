@@ -36,6 +36,8 @@ export const defaultDualConfig: DualGameConfig = {
     witchCanUseBothPotions: false,
     bombBeforeDawnShots: false,
     bombDeathAllowsSkills: false,
+    sheriffElection: true,
+    sheriffSpeechesWhenAllRun: true,
   },
 }
 

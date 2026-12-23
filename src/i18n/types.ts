@@ -41,6 +41,16 @@ export interface DualUiMessages {
   bombSkillRuleDescription: string
   bombSkillSuppress: string
   bombSkillKeep: string
+  sheriffRulesName: string
+  sheriffRulesDescription: string
+  sheriffElectionRuleTitle: string
+  sheriffElectionRuleDescription: string
+  sheriffElectionOn: string
+  sheriffElectionOff: string
+  sheriffAllRunRuleTitle: string
+  sheriffAllRunRuleDescription: string
+  sheriffAllRunSpeeches: string
+  sheriffAllRunSkip: string
   endGameTitle: string
   endGameRuling: string
   endGameHint: string

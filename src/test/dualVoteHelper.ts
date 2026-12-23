@@ -16,3 +16,7 @@ export const exileByVote = (game: Game, seat: number, voterSeats?: number[]) => 
     game.confirmVoteResult()
   )
 }
+
+/** Runs an election that needs no vote: one candidate wins unopposed, `null` means nobody runs. */
+export const electSheriff = (game: Game, seat: number | null) =>
+  game.confirmSheriffSignup(seat === null ? [] : [seat]) && game.confirmSheriffResult()

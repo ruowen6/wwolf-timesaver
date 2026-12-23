@@ -7,6 +7,7 @@ import SaveStatus from '@/components/common/SaveStatus.vue'
 import EndGamePanel from '@/components/dual/EndGamePanel.vue'
 import DualBallotBoard from '@/components/dual/DualBallotBoard.vue'
 import DualRoundTable from '@/components/dual/DualRoundTable.vue'
+import DualSheriffElection from '@/components/dual/DualSheriffElection.vue'
 import DualVoteTally from '@/components/dual/DualVoteTally.vue'
 import GodToolbox from '@/components/dual/GodToolbox.vue'
 import IdentityReveal from '@/components/game/IdentityReveal.vue'
@@ -32,6 +33,7 @@ const viewedPrivateInfo = ref(false)
 const error = ref('')
 const notice = ref('')
 const pierce = ref(false)
+const withdrawingSeats = ref<number[]>([])
 const saveLabel = computed(() => {
   if (save.writeStatus === 'failed') return '无法保存到本机，刷新会丢失进度'
   if (save.writeStatus === 'trimmed') return '已自动保存，较早的“上一步”未保存'
@@ -84,16 +86,19 @@ const identityBlocked = computed(
   () => allSpecialRolesRegistered.value && !game.identityConfirmed && !registrationRoleId.value,
 )
 const goldBabySeatViews = computed<SeatView[]>(() => game.playerSeats.map((number) => ({ number })))
-/** Ballots that still count, in case Super Admin changed a card while votes were entered. */
 const ballots = computed<DualBallot[]>({
-  get: () =>
-    game.dayVoteBallots.filter(
-      ({ voterSeat, targetSeat }) =>
-        game.dayVoteVoterSeats.includes(voterSeat) &&
-        (targetSeat === null || game.dayVoteCandidateSeats.includes(targetSeat)),
-    ),
+  get: () => game.countableDayBallots,
   set: (value) => game.setBallotDraft(value),
 })
+const dayVoteSeatViews = computed<SeatView[]>(() =>
+  game.seats.map((number) => {
+    if (!game.activeIdentityBySeat(number)) return { number, dead: true }
+    if (number === 1) return { number, statusLabel: '不投票', unavailableReason: '上帝不投票' }
+    return game.seatCanVote(number)
+      ? { number, statusLabel: 'PK 台', unavailableReason: 'PK 台上的玩家不能投票' }
+      : { number, statusLabel: '无投票权', unavailableReason: '白痴翻牌后已失去投票权' }
+  }),
+)
 const voteAnnouncement = computed(() =>
   game.dayVoteRecord ? renderVoteAnnouncement(game.dayVoteRecord, 'zh-CN') : '',
 )
@@ -141,6 +146,64 @@ const stepProgress: Record<DualGameStep, number> = {
   'day-result': 24,
   'game-over': 25,
 }
+
+const everyoneRan = computed(
+  () => game.sheriffElection.enrolledSeats.length > 0 && game.sheriffVoterSeats.length === 0,
+)
+const morningAfterElection = computed(() => game.round === 1 && game.sheriffElectionCompleted)
+const sheriffPrompt = computed(() => {
+  const { stage, pkSeats, voteCount } = game.sheriffElection
+  const seats = game.sheriffCandidateSeats.join('、')
+  if (stage === 'signup') {
+    return {
+      eyebrow: '警长竞选 · 上警',
+      title: '谁要竞选警长？',
+      prompt: '天亮了，请睁眼。现在竞选警长，要上警的玩家请举手。',
+      instruction: '先不要公布昨夜信息：夜间死亡还没有结算，将死的玩家也可以参选和当选。',
+    }
+  }
+  if (stage === 'speeches' && pkSeats.length) {
+    return {
+      eyebrow: '警长竞选 · PK',
+      title: 'PK 台发言',
+      prompt: `${seats} 号平票，请依次发言，然后重新投票。`,
+      instruction: '再次平票则警徽流失，本局没有警长。',
+    }
+  }
+  if (stage === 'speeches') {
+    return {
+      eyebrow: '警长竞选 · 发言',
+      title: '竞选发言',
+      prompt: `请 ${seats} 号依次发言。要退水的玩家，请在投票前示意。`,
+      instruction: everyoneRan.value
+        ? '所有人都上警，没有人能投票：发言结束后宣布没有警长；退水到只剩一人时自动当选。'
+        : '退水后首轮不能投票，进入 PK 才恢复投票权；只剩一人时自动当选。',
+    }
+  }
+  if (stage === 'vote') {
+    return pkSeats.length
+      ? {
+          eyebrow: '警长竞选 · PK 重投',
+          title: '记录 PK 重投',
+          prompt: `请 PK 台以外的玩家重新投票，只能投给 ${seats} 号。`,
+          instruction: '退水的玩家恢复投票权，每人 1 票。',
+        }
+      : {
+          eyebrow: '警长竞选 · 投票',
+          title: '记录警长投票',
+          prompt: `请没有上警的玩家投票，可以投给 ${seats} 号，也可以弃票。`,
+          instruction: '只有一开始就没上警的玩家能投票，每人 1 票。全员弃票则没有警长。',
+        }
+  }
+  return {
+    eyebrow: `警长竞选 · ${voteCount ? '唱票' : '结果'}`,
+    title: voteCount ? '警长投票唱票' : '宣布竞选结果',
+    prompt: '请按下方结果，向全场宣布。',
+    instruction: voteCount
+      ? '记错了可以按“上一步”回去改票，已经录入的票会保留。'
+      : '记错了可以按“上一步”回去修改。',
+  }
+})
 
 const fixedPlaceholderStepLabels: Partial<Record<DualGameStep, string>> = {
   'wolf-king-check': '狼王',
@@ -314,30 +377,28 @@ const prompt = computed(() => {
       eyebrow: `第 ${game.round} 夜 · 统一结算`,
       title: game.currentVictoryCandidate
         ? '检测到候选胜负'
-        : game.round === 1 && !game.sheriffElectionCompleted
+        : game.sheriffElectionPending
           ? '夜间行动已收齐'
-          : '所有人请闭眼',
+          : morningAfterElection.value
+            ? '结算昨夜效果'
+            : '所有人请闭眼',
       prompt:
         victoryCandidateReason.value ||
-        (game.round === 1 && !game.sheriffElectionCompleted
+        (game.sheriffElectionPending
           ? '暂不结算或公布夜间死亡，先完成警长竞选。'
-          : '警长已经确认，现在按顺序结算夜间效果。'),
+          : morningAfterElection.value
+            ? '警长竞选已经结束，请稍等，马上公布昨夜信息。'
+            : '现在按顺序结算夜间效果。'),
       instruction: game.currentVictoryCandidate
         ? '上帝可以现在判断游戏结束，或继续执行队列中的后续效果。'
-        : game.round === 1 && !game.sheriffElectionCompleted
+        : game.sheriffElectionPending
           ? '狼刀与毒药目标仍是未结算的生效身份；这些玩家仍可参选并当选警长。'
           : game.settlementWindow?.status === 'awaiting-close'
             ? '效果已全部结算；若警长待死亡，先处置警徽，再关闭窗口并启用下牌。'
             : '先结算狼刀，再结算毒药；每个可能改变胜负的节点只生成候选结果。',
       tone: 'night',
     },
-    'sheriff-election': {
-      eyebrow: '第一夜 · 警长竞选',
-      title: '记录警长结果',
-      prompt: '请选择最终获得警徽的玩家。',
-      instruction: '此时仍在夜里，夜间死亡尚未结算或公布；所有当前生效身份仍可当选。',
-      tone: 'night',
-    },
+    'sheriff-election': { ...sheriffPrompt.value, tone: 'night' },
     'sheriff-transfer': {
       eyebrow:
         game.settlementWindow?.phase === 'night'
@@ -350,7 +411,7 @@ const prompt = computed(() => {
     },
     dawn: {
       eyebrow: `第 ${game.round} 天 · 天亮`,
-      title: '天亮了，请睁眼',
+      title: morningAfterElection.value ? '公布昨夜信息' : '天亮了，请睁眼',
       prompt: '请按屏幕结果，向全场公布昨夜信息。',
       instruction: '现场不公开死亡身份；身份信息只保留在主持和复盘界面。',
       tone: 'day',
@@ -481,7 +542,6 @@ const unavailableTargetSeats = computed(() => {
   if (game.step === 'sheriff-transfer' && sheriffTransferSourceSeat.value) {
     return [1, sheriffTransferSourceSeat.value]
   }
-  if (game.step === 'sheriff-election') return [1]
   return []
 })
 const activeIdentityLabel = (seat: number | null) => {
@@ -508,6 +568,7 @@ const lockedIdentityLabel = (key: string | null, fallbackSeat: number | null) =>
 const resetControls = () => {
   error.value = ''
   pierce.value = false
+  withdrawingSeats.value = []
   viewedPrivateInfo.value = false
   choice.value = null
   selectedGoldBabySeats.value = game.step === 'gold-babies' ? [...game.goldBabyMarkers] : []
@@ -551,7 +612,16 @@ const resetControls = () => {
   } else selected.value = []
 }
 
-watch([() => game.step, registrationRoleId], resetControls, { immediate: true })
+watch(
+  [
+    () => game.step,
+    registrationRoleId,
+    () => game.sheriffElection.stage,
+    () => game.sheriffElection.withdrawnSeats.length,
+  ],
+  resetControls,
+  { immediate: true },
+)
 
 const repeatPrompt = () => {
   notice.value = '主持词已保持在屏幕上，可以再念一遍。'
@@ -577,6 +647,21 @@ const requireTarget = (message: string) => {
   const seat = selectedSeat()
   if (!seat) error.value = message
   return seat
+}
+
+const continueSheriffElection = () => {
+  switch (game.sheriffElection.stage) {
+    case 'signup':
+      return game.confirmSheriffSignup(game.sheriffElection.enrolledSeats)
+    case 'speeches':
+      return withdrawingSeats.value.length
+        ? game.withdrawSheriffCandidates(withdrawingSeats.value)
+        : game.confirmSheriffSpeeches()
+    case 'vote':
+      return game.submitSheriffVote(game.sheriffBallots)
+    case 'result':
+      return game.confirmSheriffResult()
+  }
 }
 
 const continueStep = async () => {
@@ -681,11 +766,9 @@ const continueStep = async () => {
       else if (game.settlementWindow?.status === 'awaiting-close') game.closeSettlementWindow()
       else game.resolveNight()
       break
-    case 'sheriff-election': {
-      const seat = requireTarget('请选择警长，或点击“警徽流失”。')
-      if (seat) game.confirmSheriff(seat)
+    case 'sheriff-election':
+      if (!continueSheriffElection()) error.value = '这一步还不能继续，请检查选中的玩家和投票。'
       break
-    }
     case 'sheriff-transfer': {
       const seat = requireTarget('请选择警徽接收者，或点击“撕毁警徽”。')
       if (seat && !game.confirmSheriffTransfer(seat)) {
@@ -774,14 +857,26 @@ const canContinue = computed(() => {
   if (game.step === 'witch-poison') {
     return choice.value === false || (choice.value === true && selected.value.length === 1)
   }
-  if (
-    game.step === 'sheriff-election' ||
-    game.step === 'sheriff-transfer'
-  ) {
-    return selected.value.length === 1
+  if (game.step === 'sheriff-transfer') return selected.value.length === 1
+  if (game.step === 'sheriff-election' && game.sheriffElection.stage === 'vote') {
+    return game.sheriffBallots.length === game.sheriffVoterSeats.length
   }
   if (game.step === 'day-vote') return ballots.value.length === game.dayVoteVoterSeats.length
   return true
+})
+
+const sheriffContinueLabel = computed(() => {
+  const { stage, enrolledSeats, pkSeats, outcome } = game.sheriffElection
+  if (stage === 'signup') {
+    return enrolledSeats.length ? `确认 ${enrolledSeats.length} 人上警` : '确认无人上警'
+  }
+  if (stage === 'speeches') {
+    if (withdrawingSeats.value.length) return `确认 ${withdrawingSeats.value.join('、')} 号退水`
+    if (pkSeats.length) return '发言结束，开始重投'
+    return everyoneRan.value ? '发言结束，宣布没有警长' : '发言结束，开始投票'
+  }
+  if (stage === 'vote') return '计票并唱票'
+  return outcome?.decision === 'pk' ? '宣布完成，进入 PK 发言' : '宣布完成，结算昨夜效果'
 })
 
 const continueLabel = computed(() => {
@@ -792,6 +887,7 @@ const continueLabel = computed(() => {
     return game.hasActiveWolfTeam ? '确认主动空刀' : '确认无狼空刀'
   }
   if (game.step === 'death-shot' && selected.value.length === 0) return '放弃开枪'
+  if (game.step === 'sheriff-election') return sheriffContinueLabel.value
   if (game.step === 'day-vote') return '计票并唱票'
   if (game.step === 'vote-result') {
     if (game.sequencePrinceCanAct) return '唱票完成，询问定序王子'
@@ -823,7 +919,7 @@ const continueLabel = computed(() => {
   if (game.step === 'night-resolve') {
     if (game.settlementWindow?.status === 'candidate-decision') return '不结束，继续结算'
     if (game.settlementWindow?.status === 'awaiting-close') return '关闭结算窗口'
-    if (game.round === 1 && !game.sheriffElectionCompleted) return '进入警长竞选（暂不结算）'
+    if (game.sheriffElectionPending) return '进入警长竞选（暂不结算）'
     return '继续统一结算'
   }
   if (
@@ -853,7 +949,6 @@ const tableCenterLabel = computed(() => {
   if (game.step === 'hidden-wolf-learn') return '隐狼学习'
   if (game.step === 'death-shot') return '开枪目标'
   if (game.step === 'witch-poison') return '毒药目标'
-  if (game.step === 'sheriff-election') return '警长结果'
   if (game.step === 'sheriff-transfer') return '移交警徽'
   return '双身份圆桌'
 })
@@ -869,7 +964,6 @@ const showRoundTable = computed(
     (game.step === 'crow' && game.isRoleActive('crow')) ||
     (game.step === 'hidden-wolf-learn' && game.isRoleActive('hidden_wolf')) ||
     game.step === 'death-shot' ||
-    game.step === 'sheriff-election' ||
     game.step === 'sheriff-transfer',
 )
 
@@ -1215,8 +1309,22 @@ const showRoundTable = computed(
       </div>
     </section>
 
+    <DualSheriffElection
+      v-else-if="game.step === 'sheriff-election'"
+      v-model:withdrawing="withdrawingSeats"
+      described-by="dual-game-error"
+    />
+
     <section v-else-if="game.step === 'day-vote'" class="game-control" aria-label="记录放逐投票">
-      <DualBallotBoard v-model="ballots" described-by="dual-game-error" />
+      <DualBallotBoard
+        v-model="ballots"
+        :seats="dayVoteSeatViews"
+        :voter-seats="game.dayVoteVoterSeats"
+        :candidate-seats="game.dayVoteCandidateSeats"
+        :tally="game.tallyBallots(ballots)"
+        center-label="放逐投票"
+        described-by="dual-game-error"
+      />
     </section>
 
     <section
@@ -1274,14 +1382,10 @@ const showRoundTable = computed(
         >上一步</AppButton
       >
       <AppButton
-        v-if="game.step === 'sheriff-election' || game.step === 'sheriff-transfer'"
+        v-if="game.step === 'sheriff-transfer'"
         variant="secondary"
-        @click="
-          game.step === 'sheriff-election'
-            ? game.confirmSheriff(null)
-            : game.confirmSheriffTransfer(null)
-        "
-        >{{ game.step === 'sheriff-election' ? '警徽流失' : '撕毁警徽' }}</AppButton
+        @click="game.confirmSheriffTransfer(null)"
+        >撕毁警徽</AppButton
       >
       <AppButton
         v-if="game.step === 'day-result' && game.settlementWindow?.status === 'closed'"

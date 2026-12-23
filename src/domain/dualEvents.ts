@@ -7,7 +7,8 @@ import type {
   DualWinner,
 } from '@/domain/dualGame'
 import type { DualDeathCause } from '@/domain/dualDeathSkills'
-import type { DualVoteRecord } from '@/domain/dualVoting'
+import type { DualSheriffElectedReason, DualSheriffLostReason } from '@/domain/dualSheriffElection'
+import type { DualVoteCount, DualVoteRecord } from '@/domain/dualVoting'
 
 export type DualGameEventPhase = 'setup' | 'night' | 'day' | 'result' | 'admin'
 
@@ -142,8 +143,13 @@ export interface DualGameEventPayloadMap {
     deadIdentityIds: string[]
     settlementWindowId: string
   }
+  'sheriff-candidates-recorded': { identityIds: string[] }
+  'sheriff-candidates-withdrawn': { identityIds: string[] }
+  'sheriff-vote-recorded': DualVoteCount
   'sheriff-decided': {
     decision: 'elected' | 'lost'
+    /** Missing in matches saved before the election process was recorded. */
+    reason?: DualSheriffElectedReason | DualSheriffLostReason
     targetIdentityId: string | null
   }
   'sheriff-transferred': {

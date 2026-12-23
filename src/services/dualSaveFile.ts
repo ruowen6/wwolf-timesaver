@@ -1,12 +1,14 @@
 import { dualCardIds, dualGameSteps } from '@/domain/dualGame'
 import type { DualGameResult } from '@/domain/dualGame'
 import type { DualGameEvent } from '@/domain/dualEvents'
+import { createSheriffElection } from '@/domain/dualSheriffElection'
+import type { DualSheriffElectionStage } from '@/domain/dualSheriffElection'
 import { localeMessages } from '@/i18n'
 import type { DualGameState, DualSnapshot } from '@/stores/dualGame'
 
 export const dualSaveKey = 'wwolf-timesaver:dual-game'
 /** Raise this whenever saved games of the previous shape can no longer be resumed correctly. */
-export const dualSaveVersion = 1
+export const dualSaveVersion = 2
 /** Undo steps kept when the browser refuses to store the full history. */
 const trimmedHistoryLength = 20
 
@@ -110,6 +112,13 @@ const isIdentityKey = (value: unknown) =>
   typeof value === 'string' && /^(1:god|\d+:(upper|lower))$/.test(value)
 const isCardOrEmpty = (value: unknown) => value === null || cardIds.has(value)
 
+const sheriffStages = new Set<unknown>([
+  'signup',
+  'speeches',
+  'vote',
+  'result',
+] satisfies DualSheriffElectionStage[])
+
 const settlementWindowLists = [
   'effects',
   'pendingDeaths',
@@ -148,8 +157,29 @@ const requireSnapshot = (template: DualSnapshot, value: unknown, participantCoun
   )
   const vote = snapshot.dayVoteRecord
   requireValid(vote === null || (isRecord(vote) && Array.isArray(vote.totals)))
+  const election = requireShape(template.sheriffElection, snapshot.sheriffElection)
+  requireValid(sheriffStages.has(election.stage))
+  requireValid(election.stage !== 'result' || isRecord(election.outcome))
+  const count = election.voteCount
+  requireValid(count === null || (isRecord(count) && Array.isArray(count.totals)))
   const result = snapshot.result
   requireValid(result === null || (isRecord(result) && isRecord(result.reason)))
+}
+
+/**
+ * Version 1 only recorded who became sheriff. A match saved during that step starts the new
+ * election from the sign-up; one that was already past it keeps its sheriff.
+ */
+const upgradeFromVersion1 = (state: unknown, template: DualGameState) => {
+  if (!isRecord(state)) return
+  const snapshots = [state, ...(Array.isArray(state.history) ? (state.history as unknown[]) : [])]
+  for (const snapshot of snapshots) {
+    if (isRecord(snapshot)) snapshot.sheriffElection = createSheriffElection()
+  }
+  const variants = isRecord(state.config) ? state.config.variants : null
+  if (!isRecord(variants)) return
+  const { sheriffElection, sheriffSpeechesWhenAllRun } = template.config.variants
+  Object.assign(variants, { sheriffElection, sheriffSpeechesWhenAllRun })
 }
 
 /** Reads a saved game. `template` is a fresh initial state that defines the expected shape. */
@@ -157,7 +187,8 @@ export const parseDualSave = (json: string, template: DualGameState): DualSaveRe
   try {
     const file: unknown = JSON.parse(json)
     if (!isRecord(file) || typeof file.version !== 'number') return { status: 'damaged' }
-    if (file.version !== dualSaveVersion) return { status: 'incompatible' }
+    if (file.version === 1) upgradeFromVersion1(file.state, template)
+    else if (file.version !== dualSaveVersion) return { status: 'incompatible' }
     requireValid(typeof file.savedAt === 'string' && Array.isArray(file.events))
     const events = file.events as DualGameEvent[]
     requireValid(

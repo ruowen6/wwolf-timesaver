@@ -43,8 +43,20 @@ import type {
 } from '@/domain/dualSettlement'
 import { firstDualBoardNightOrder, wolfBeautyNightStep } from '@/domain/dualNightOrder'
 import { canTriggerShotSkill } from '@/domain/dualDeathSkills'
-import { tallyDayVote } from '@/domain/dualVoting'
-import type { DualBallot, DualVoteRecord, DualVoteTotal } from '@/domain/dualVoting'
+import {
+  createSheriffElection,
+  outcomeOfVote,
+  outcomeWithoutVote,
+  type DualSheriffElection,
+} from '@/domain/dualSheriffElection'
+import { countableBallots, countVotes, isCompleteVote, tallyDayVote } from '@/domain/dualVoting'
+import type {
+  DualBallot,
+  DualVoteCandidate,
+  DualVoteCount,
+  DualVoteRecord,
+  DualVoteTotal,
+} from '@/domain/dualVoting'
 import {
   acceptSettlementCandidate,
   cloneSettlementWindow,
@@ -73,6 +85,7 @@ export interface DualSnapshot {
   sheriffSeat: number | null
   sheriffIdentityKey: string | null
   sheriffElectionCompleted: boolean
+  sheriffElection: DualSheriffElection
   sheriffTransferFromIdentityKey: string | null
   identityResources: Record<string, Partial<Record<DualCardResourceId, number>>>
   elderLastTargetByIdentity: Record<string, number>
@@ -148,8 +161,7 @@ const cloneConfig = (config: DualGameConfig): DualGameConfig => ({
 const cloneEvent = (event: DualGameEvent): DualGameEvent =>
   JSON.parse(JSON.stringify(event)) as DualGameEvent
 
-const cloneVoteRecord = (record: DualVoteRecord): DualVoteRecord =>
-  JSON.parse(JSON.stringify(record)) as DualVoteRecord
+const cloneJson = <Value>(value: Value): Value => JSON.parse(JSON.stringify(value)) as Value
 
 const cloneResult = (result: DualGameResult): DualGameResult => ({
   ...result,
@@ -233,6 +245,7 @@ export const createDualGameState = (): DualGameState => ({
   sheriffSeat: null,
   sheriffIdentityKey: null,
   sheriffElectionCompleted: false,
+  sheriffElection: createSheriffElection(),
   sheriffTransferFromIdentityKey: null,
   identityResources: {},
   elderLastTargetByIdentity: {},
@@ -327,6 +340,12 @@ const targetIdentityKey = (state: DualGameState, seat: number) => {
   if (!state.identityConfirmed && state.assignments[seat]) return dualIdentityKey(seat, 'upper')
   return null
 }
+
+const voteCandidatesFor = (state: DualGameState, seats: number[]): DualVoteCandidate[] =>
+  seats.flatMap((seat) => {
+    const identityId = targetIdentityKey(state, seat)
+    return identityId ? [{ seat, identityId }] : []
+  })
 
 const allSeatsFor = (state: DualGameState) => [1, ...Object.keys(state.assignments).map(Number)]
 
@@ -825,18 +844,55 @@ export const useDualGameStore = defineStore('dual-game', {
           activeIdentity(state, seat) !== null &&
           (state.dayVoteTieCount !== 1 || state.dayVoteTieCandidateSeats.includes(seat)),
       ),
+    countableDayBallots(state): DualBallot[] {
+      return countableBallots(
+        state.dayVoteBallots,
+        this.dayVoteVoterSeats,
+        this.dayVoteCandidateSeats,
+      )
+    },
     /** Counts ballots without recording them, for the live total while votes are entered. */
     tallyBallots(state) {
       return (ballots: DualBallot[]): DualVoteRecord =>
         tallyDayVote({
           stage: state.dayVoteTieCount === 1 ? 'pk' : 'first',
           ballots,
-          candidates: this.dayVoteCandidateSeats.map((seat) => ({
-            seat,
-            identityId: targetIdentityKey(state, seat)!,
-          })),
+          candidates: voteCandidatesFor(state, this.dayVoteCandidateSeats),
           sheriffSeat: state.sheriffSeat,
           crowMarkedSeat: this.crowMarkedSeatForToday,
+        })
+    },
+    /** Still true when a night interrupts the election, so the next morning returns to it. */
+    sheriffElectionPending: (state): boolean =>
+      state.config.variants.sheriffElection && !state.sheriffElectionCompleted,
+    /** Who can be elected right now: the PK stage, or everyone still running. */
+    sheriffCandidateSeats: (state): number[] => {
+      const { enrolledSeats, withdrawnSeats, pkSeats } = state.sheriffElection
+      const running = pkSeats.length
+        ? pkSeats
+        : enrolledSeats.filter((seat) => !withdrawnSeats.includes(seat))
+      return running.filter((seat) => activeIdentity(state, seat) !== null)
+    },
+    /** First round: only seats that never ran. PK: everyone who is not on the PK stage. */
+    sheriffVoterSeats(state): number[] {
+      const { enrolledSeats, pkSeats } = state.sheriffElection
+      const excluded = pkSeats.length ? pkSeats : enrolledSeats
+      return allSeatsFor(state).filter((seat) => this.seatCanVote(seat) && !excluded.includes(seat))
+    },
+    sheriffBallots(state): DualBallot[] {
+      return countableBallots(
+        state.sheriffElection.ballots,
+        this.sheriffVoterSeats,
+        this.sheriffCandidateSeats,
+      )
+    },
+    /** One vote each: there is no sheriff yet, and the crow only affects exile votes. */
+    countSheriffBallots(state) {
+      return (ballots: DualBallot[]): DualVoteCount =>
+        countVotes({
+          stage: state.sheriffElection.pkSeats.length ? 'pk' : 'first',
+          ballots,
+          candidates: voteCandidatesFor(state, this.sheriffCandidateSeats),
         })
     },
     sequencePrinceCanAct: (state): boolean =>
@@ -1075,6 +1131,7 @@ export const useDualGameStore = defineStore('dual-game', {
       this.sheriffSeat = null
       this.sheriffIdentityKey = null
       this.sheriffElectionCompleted = false
+      this.sheriffElection = createSheriffElection()
       this.sheriffTransferFromIdentityKey = null
       this.events = []
       this.eventCounter = 0
@@ -1136,6 +1193,7 @@ export const useDualGameStore = defineStore('dual-game', {
         sheriffSeat: this.sheriffSeat,
         sheriffIdentityKey: this.sheriffIdentityKey,
         sheriffElectionCompleted: this.sheriffElectionCompleted,
+        sheriffElection: cloneJson(this.sheriffElection),
         sheriffTransferFromIdentityKey: this.sheriffTransferFromIdentityKey,
         identityResources: cloneIdentityResources(this.identityResources),
         elderLastTargetByIdentity: { ...this.elderLastTargetByIdentity },
@@ -1157,7 +1215,7 @@ export const useDualGameStore = defineStore('dual-game', {
         dayVoteTieCount: this.dayVoteTieCount,
         dayVoteTieCandidateSeats: [...this.dayVoteTieCandidateSeats],
         dayVoteBallots: this.dayVoteBallots.map((ballot) => ({ ...ballot })),
-        dayVoteRecord: this.dayVoteRecord ? cloneVoteRecord(this.dayVoteRecord) : null,
+        dayVoteRecord: this.dayVoteRecord ? cloneJson(this.dayVoteRecord) : null,
         pendingBomb: this.pendingBomb
           ? { ...this.pendingBomb, voterSeats: [...this.pendingBomb.voterSeats] }
           : null,
@@ -1191,6 +1249,7 @@ export const useDualGameStore = defineStore('dual-game', {
       this.sheriffSeat = snapshot.sheriffSeat
       this.sheriffIdentityKey = snapshot.sheriffIdentityKey
       this.sheriffElectionCompleted = snapshot.sheriffElectionCompleted
+      this.sheriffElection = cloneJson(snapshot.sheriffElection)
       this.sheriffTransferFromIdentityKey = snapshot.sheriffTransferFromIdentityKey
       this.identityResources = cloneIdentityResources(snapshot.identityResources)
       this.elderLastTargetByIdentity = { ...snapshot.elderLastTargetByIdentity }
@@ -1212,7 +1271,7 @@ export const useDualGameStore = defineStore('dual-game', {
       this.dayVoteTieCount = snapshot.dayVoteTieCount
       this.dayVoteTieCandidateSeats = [...snapshot.dayVoteTieCandidateSeats]
       this.dayVoteBallots = snapshot.dayVoteBallots.map((ballot) => ({ ...ballot }))
-      this.dayVoteRecord = snapshot.dayVoteRecord ? cloneVoteRecord(snapshot.dayVoteRecord) : null
+      this.dayVoteRecord = snapshot.dayVoteRecord ? cloneJson(snapshot.dayVoteRecord) : null
       this.pendingBomb = snapshot.pendingBomb
         ? { ...snapshot.pendingBomb, voterSeats: [...snapshot.pendingBomb.voterSeats] }
         : null
@@ -2067,7 +2126,7 @@ export const useDualGameStore = defineStore('dual-game', {
         return false
       }
       this.saveCheckpoint()
-      if (this.round === 1 && !this.sheriffElectionCompleted) {
+      if (this.sheriffElectionPending) {
         this.step = 'sheriff-election'
         return true
       }
@@ -2229,16 +2288,99 @@ export const useDualGameStore = defineStore('dual-game', {
       )
       return true
     },
-    confirmSheriff(seat: number | null) {
-      if (this.step !== 'sheriff-election' || this.sheriffElectionCompleted) return false
-      if (seat === 1) return false
-      if (seat && !activeIdentity(this, seat)) return false
+    /** Keeps the sign-up while it is being entered, so a reload does not lose it. */
+    setSheriffSignupDraft(seats: number[]) {
+      this.sheriffElection.enrolledSeats = [...seats].sort((first, second) => first - second)
+    },
+    /** Records who runs for sheriff; an empty list means nobody does. */
+    confirmSheriffSignup(seats: number[]) {
+      if (this.step !== 'sheriff-election' || this.sheriffElection.stage !== 'signup') return false
+      if (new Set(seats).size !== seats.length) return false
+      if (seats.some((seat) => seat === 1 || !activeIdentity(this, seat))) return false
+      this.setSheriffSignupDraft(seats)
       this.saveCheckpoint()
-      this.sheriffSeat = seat
-      this.sheriffIdentityKey = seat ? targetIdentityKey(this, seat) : null
+      this.addEvent('sheriff-candidates-recorded', 'night', {
+        identityIds: voteCandidatesFor(this, this.sheriffElection.enrolledSeats).map(
+          ({ identityId }) => identityId,
+        ),
+      })
+      if (!this.settleSheriffWithoutVote(!this.config.variants.sheriffSpeechesWhenAllRun)) {
+        this.sheriffElection.stage = 'speeches'
+      }
+      return true
+    },
+    /** Withdrawing is possible until the first vote starts; nobody can leave the PK stage. */
+    withdrawSheriffCandidates(seats: number[]) {
+      const { stage, pkSeats } = this.sheriffElection
+      if (this.step !== 'sheriff-election' || stage !== 'speeches' || pkSeats.length) return false
+      if (!seats.length || new Set(seats).size !== seats.length) return false
+      if (seats.some((seat) => !this.sheriffCandidateSeats.includes(seat))) return false
+      this.saveCheckpoint()
+      this.addEvent('sheriff-candidates-withdrawn', 'night', {
+        identityIds: voteCandidatesFor(this, seats).map(({ identityId }) => identityId),
+      })
+      this.sheriffElection.withdrawnSeats.push(...seats)
+      this.settleSheriffWithoutVote(false)
+      return true
+    },
+    confirmSheriffSpeeches() {
+      if (this.step !== 'sheriff-election' || this.sheriffElection.stage !== 'speeches') {
+        return false
+      }
+      this.saveCheckpoint()
+      if (!this.settleSheriffWithoutVote(true)) this.sheriffElection.stage = 'vote'
+      return true
+    },
+    /** Ends the election when at most one candidate is left, or when nobody could vote. */
+    settleSheriffWithoutVote(speechesOver: boolean) {
+      const outcome = outcomeWithoutVote(
+        voteCandidatesFor(this, this.sheriffCandidateSeats),
+        this.sheriffVoterSeats,
+      )
+      if (!outcome || (outcome.reason === 'nobody-can-vote' && !speechesOver)) return false
+      this.sheriffElection.stage = 'result'
+      this.sheriffElection.outcome = outcome
+      return true
+    },
+    setSheriffBallotDraft(ballots: DualBallot[]) {
+      this.sheriffElection.ballots = ballots.map((ballot) => ({ ...ballot }))
+    },
+    submitSheriffVote(ballots: DualBallot[]) {
+      if (this.step !== 'sheriff-election' || this.sheriffElection.stage !== 'vote') return false
+      if (!isCompleteVote(ballots, this.sheriffVoterSeats, this.sheriffCandidateSeats)) return false
+      this.setSheriffBallotDraft(
+        [...ballots].sort((first, second) => first.voterSeat - second.voterSeat),
+      )
+      this.saveCheckpoint()
+      const count = this.countSheriffBallots(this.sheriffElection.ballots)
+      this.addEvent('sheriff-vote-recorded', 'night', cloneJson(count))
+      this.sheriffElection.voteCount = count
+      this.sheriffElection.outcome = outcomeOfVote(count)
+      this.sheriffElection.stage = 'result'
+      return true
+    },
+    /** The result has been announced: start the PK round, or finish and settle the night. */
+    confirmSheriffResult() {
+      const { stage, outcome } = this.sheriffElection
+      if (this.step !== 'sheriff-election' || stage !== 'result' || !outcome) return false
+      this.saveCheckpoint()
+      if (outcome.decision === 'pk') {
+        this.sheriffElection = {
+          ...createSheriffElection(),
+          stage: 'speeches',
+          enrolledSeats: this.sheriffElection.enrolledSeats,
+          withdrawnSeats: this.sheriffElection.withdrawnSeats,
+          pkSeats: [...outcome.seats],
+        }
+        return true
+      }
+      const elected = outcome.decision === 'elected' ? outcome : null
+      this.sheriffSeat = elected?.seat ?? null
+      this.sheriffIdentityKey = elected?.identityId ?? null
       this.sheriffElectionCompleted = true
       this.addEvent('sheriff-decided', 'night', {
-        decision: seat ? 'elected' : 'lost',
+        decision: outcome.decision,
+        reason: outcome.reason,
         targetIdentityId: this.sheriffIdentityKey,
       })
       this.step = 'night-resolve'
@@ -2393,21 +2535,13 @@ export const useDualGameStore = defineStore('dual-game', {
     /** Records one vote for every eligible seat; an abstention is a ballot without a target. */
     submitDayVote(ballots: DualBallot[]) {
       if (this.step !== 'day-vote') return false
-      const voters = this.dayVoteVoterSeats
-      const candidates = this.dayVoteCandidateSeats
-      const recordedSeats = new Set(ballots.map((ballot) => ballot.voterSeat))
-      if (ballots.length !== voters.length || recordedSeats.size !== voters.length) return false
-      const valid = ballots.every(
-        ({ voterSeat, targetSeat }) =>
-          voters.includes(voterSeat) && (targetSeat === null || candidates.includes(targetSeat)),
-      )
-      if (!valid) return false
+      if (!isCompleteVote(ballots, this.dayVoteVoterSeats, this.dayVoteCandidateSeats)) return false
       this.dayVoteBallots = ballots
         .map((ballot) => ({ ...ballot }))
         .sort((first, second) => first.voterSeat - second.voterSeat)
       this.saveCheckpoint()
       this.dayVoteRecord = this.tallyBallots(this.dayVoteBallots)
-      this.addEvent('day-vote-recorded', 'day', cloneVoteRecord(this.dayVoteRecord))
+      this.addEvent('day-vote-recorded', 'day', cloneJson(this.dayVoteRecord))
       this.step = 'vote-result'
       return true
     },

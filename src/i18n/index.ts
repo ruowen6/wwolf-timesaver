@@ -1,6 +1,12 @@
 import type { DualGameResultReason, DualWinner } from '@/domain/dualGame'
 import type { DualGameEvent, DualGameEventType } from '@/domain/dualEvents'
-import type { DualVoteRecord, DualVoteTotal } from '@/domain/dualVoting'
+import type {
+  DualSheriffElectedReason,
+  DualSheriffLostReason,
+  DualSheriffOutcome,
+} from '@/domain/dualSheriffElection'
+import { outcomeOfVote } from '@/domain/dualSheriffElection'
+import type { DualVoteCount, DualVoteRecord, DualVoteTotal } from '@/domain/dualVoting'
 import { sheriffVoteWeight } from '@/domain/dualVoting'
 import { enCards } from '@/i18n/locales/en/cards'
 import { zhCNCards } from '@/i18n/locales/zh-CN/cards'
@@ -62,7 +68,13 @@ const zhCNEvents = {
     title: '结算窗口关闭',
     message: '{phase}结算窗口关闭；死亡身份：{identities}。',
   },
-  'sheriff-decided': { title: '警长竞选', message: '警徽结果：{target}。' },
+  'sheriff-candidates-recorded': { title: '警长竞选上警', message: '上警：{identities}。' },
+  'sheriff-candidates-withdrawn': { title: '警长竞选退水', message: '{identities}退水。' },
+  'sheriff-vote-recorded': {
+    title: '警长投票',
+    message: '{stage}：{totals}弃票：{abstained}。{announcement}。',
+  },
+  'sheriff-decided': { title: '警长竞选结果', message: '{result}。' },
   'sheriff-transferred': { title: '警徽处置', message: '{source}将警徽{decision}{target}。' },
   'death-shot-decided': {
     title: '死亡开枪',
@@ -186,7 +198,19 @@ const enEvents = {
     title: 'Settlement closed',
     message: 'The {phase} window closed; dead identities: {identities}.',
   },
-  'sheriff-decided': { title: 'Sheriff election', message: 'Sheriff result: {target}.' },
+  'sheriff-candidates-recorded': {
+    title: 'Sheriff candidates',
+    message: 'Running for sheriff: {identities}.',
+  },
+  'sheriff-candidates-withdrawn': {
+    title: 'Sheriff withdrawal',
+    message: '{identities} withdrew from the sheriff election.',
+  },
+  'sheriff-vote-recorded': {
+    title: 'Sheriff vote',
+    message: '{stage}: {totals}Abstained: {abstained}. {announcement}.',
+  },
+  'sheriff-decided': { title: 'Sheriff election result', message: '{result}.' },
   'sheriff-transferred': { title: 'Badge disposition', message: '{source} {decision}{target}.' },
   'death-shot-decided': {
     title: 'Death shot',
@@ -260,6 +284,17 @@ export const localeMessages = {
       bombSkillRuleDescription: '埋没后，猎人、狼王不能开枪，狼美人也不会带走被魅惑的玩家',
       bombSkillSuppress: '埋没',
       bombSkillKeep: '保留',
+      sheriffRulesName: '警长竞选',
+      sheriffRulesDescription: '竞选与全部上警的处理',
+      sheriffElectionRuleTitle: '本局是否有警长竞选？',
+      sheriffElectionRuleDescription: '首夜行动收齐后先竞选警长，再结算并公布夜间死亡',
+      sheriffElectionOn: '有',
+      sheriffElectionOff: '没有',
+      sheriffAllRunRuleTitle: '全部上警时，是否保留竞选发言？',
+      sheriffAllRunRuleDescription:
+        '2–7 号全部上警时没有人能投票，本局没有警长；保留则先依次发言，再宣布结果',
+      sheriffAllRunSpeeches: '保留发言',
+      sheriffAllRunSkip: '直接宣布',
       endGameTitle: '结束本局',
       endGameRuling: '系统裁定',
       endGameHint: '选择获胜方后立即结束；点错可按“上一步”撤回。',
@@ -295,6 +330,18 @@ export const localeMessages = {
         'When suppressed, Hunter and Wolf King cannot shoot and Wolf Beauty takes nobody with her',
       bombSkillSuppress: 'Suppress',
       bombSkillKeep: 'Keep',
+      sheriffRulesName: 'Sheriff election',
+      sheriffRulesDescription: 'The election, and what happens when everyone runs',
+      sheriffElectionRuleTitle: 'Is there a sheriff election?',
+      sheriffElectionRuleDescription:
+        'Held after the first night’s actions, before its deaths are settled and announced',
+      sheriffElectionOn: 'Yes',
+      sheriffElectionOff: 'No',
+      sheriffAllRunRuleTitle: 'Keep the speeches when everyone runs?',
+      sheriffAllRunRuleDescription:
+        'When seats 2–7 all run nobody can vote, so there is no sheriff. Speeches can still be held first',
+      sheriffAllRunSpeeches: 'Keep speeches',
+      sheriffAllRunSkip: 'Announce at once',
       endGameTitle: 'End the game',
       endGameRuling: 'System ruling',
       endGameHint: 'Choosing a winner ends the game at once. Use Back to undo a mistake.',
@@ -361,6 +408,66 @@ export const renderVoteAnnouncement = (record: DualVoteRecord, locale: Supported
     : `Tied at ${votes} votes: ${seats}; tie-break vote next`
 }
 
+/** Why the election ended the way it did. `candidate` names the winner, if there is one. */
+const renderSheriffReason = (
+  reason: DualSheriffElectedReason | DualSheriffLostReason,
+  candidate: string,
+  locale: SupportedLocale,
+): string => {
+  const zh = locale === 'zh-CN'
+  switch (reason) {
+    case 'most-votes':
+      return zh ? `${candidate}得票最多，当选警长` : `${candidate} has the most votes and is sheriff`
+    case 'unopposed':
+      return zh
+        ? `只有${candidate}竞选，自动当选警长`
+        : `Only ${candidate} is running and becomes sheriff`
+    case 'nobody-ran':
+      return zh ? '没有人竞选，本局没有警长' : 'Nobody is running; there is no sheriff'
+    case 'nobody-can-vote':
+      return zh
+        ? '所有人都上警，没有人能投票，本局没有警长'
+        : 'Everyone ran, so nobody can vote; there is no sheriff'
+    case 'all-abstained':
+      return zh ? '全员弃票，本局没有警长' : 'Everyone abstained; there is no sheriff'
+    case 'tied-again':
+      return zh
+        ? '再次平票，警徽流失，本局没有警长'
+        : 'Tied again; the badge is lost and there is no sheriff'
+  }
+}
+
+/** The line the moderator reads out when a round of the sheriff election ends. */
+export const renderSheriffAnnouncement = (
+  outcome: DualSheriffOutcome,
+  count: DualVoteCount | null,
+  locale: SupportedLocale,
+): string => {
+  const zh = locale === 'zh-CN'
+  const votes = count?.totals[0]?.votes ?? 0
+  const leaders = (count?.leadingSeats ?? [])
+    .map((seat) => (zh ? `${seat} 号` : `seat ${seat}`))
+    .join(zh ? '、' : ', ')
+  if (outcome.decision === 'pk') {
+    return zh
+      ? `${leaders}各 ${votes} 票平票，进入 PK`
+      : `Tied at ${votes} votes: ${leaders}; tie-break vote next`
+  }
+  if (outcome.reason === 'most-votes') {
+    return zh
+      ? `${leaders} ${votes} 票，当选警长`
+      : `Elected sheriff with ${votes} votes: ${leaders}`
+  }
+  if (outcome.reason === 'tied-again') {
+    return zh
+      ? `${leaders}各 ${votes} 票，再次平票，警徽流失，本局没有警长`
+      : `Tied again at ${votes} votes: ${leaders}; the badge is lost and there is no sheriff`
+  }
+  const candidate =
+    outcome.decision === 'elected' ? (zh ? ` ${outcome.seat} 号` : `seat ${outcome.seat}`) : ''
+  return renderSheriffReason(outcome.reason, candidate, locale)
+}
+
 export const renderGameResultReason = (
   reason: DualGameResultReason,
   locale: SupportedLocale,
@@ -412,6 +519,19 @@ const eventParams = (
   const identities = (ids: string[]) => list(ids.map(identity), locale, context)
   const seatList = (seats: number[]) => list(seats.map(String), locale, context)
   const local = (zh: string, en: string) => (locale === 'zh-CN' ? zh : en)
+  const voteCountParams = (count: DualVoteCount) => ({
+    stage:
+      count.stage === 'pk' ? local('PK 重投', 'Tie-break vote') : local('第一次投票', 'First vote'),
+    totals: count.totals
+      .map((total) =>
+        local(
+          `${identity(total.targetIdentityId)} ${total.votes} 票（${renderVoteVoters(total, locale)}）；`,
+          `${identity(total.targetIdentityId)} ${total.votes} (${renderVoteVoters(total, locale)}); `,
+        ),
+      )
+      .join(''),
+    abstained: seatList(count.abstainedSeats),
+  })
   switch (event.type) {
     case 'identities-registered':
       return {
@@ -582,12 +702,28 @@ const eventParams = (
               : local('管理', 'admin'),
         identities: identities(event.payload.deadIdentityIds),
       }
-    case 'sheriff-decided':
+    case 'sheriff-candidates-recorded':
+    case 'sheriff-candidates-withdrawn':
+      return { identities: identities(event.payload.identityIds) }
+    case 'sheriff-vote-recorded':
       return {
-        target: event.payload.targetIdentityId
-          ? identity(event.payload.targetIdentityId)
-          : local('警徽流失', 'badge lost'),
+        ...voteCountParams(event.payload),
+        announcement: renderSheriffAnnouncement(
+          outcomeOfVote(event.payload),
+          event.payload,
+          locale,
+        ),
       }
+    case 'sheriff-decided': {
+      const { reason, targetIdentityId } = event.payload
+      const winner = targetIdentityId ? identity(targetIdentityId) : ''
+      if (reason) return { result: renderSheriffReason(reason, winner, locale) }
+      return {
+        result: winner
+          ? local(`${winner}当选警长`, `${winner} is sheriff`)
+          : local('警徽流失，本局没有警长', 'The badge is lost; there is no sheriff'),
+      }
+    }
     case 'sheriff-transferred':
       return {
         source: identity(event.payload.sourceIdentityId),
@@ -609,19 +745,7 @@ const eventParams = (
       return { identities: identities(event.payload.deadIdentityIds) }
     case 'day-vote-recorded':
       return {
-        stage:
-          event.payload.stage === 'pk'
-            ? local('PK 重投', 'Tie-break vote')
-            : local('第一次投票', 'First vote'),
-        totals: event.payload.totals
-          .map((total) =>
-            local(
-              `${identity(total.targetIdentityId)} ${total.votes} 票（${renderVoteVoters(total, locale)}）；`,
-              `${identity(total.targetIdentityId)} ${total.votes} (${renderVoteVoters(total, locale)}); `,
-            ),
-          )
-          .join(''),
-        abstained: seatList(event.payload.abstainedSeats),
+        ...voteCountParams(event.payload),
         announcement: renderVoteAnnouncement(event.payload, locale),
       }
     case 'exile-targeted':

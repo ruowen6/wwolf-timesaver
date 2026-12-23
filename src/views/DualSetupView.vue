@@ -397,6 +397,68 @@ const confirmSetup = async () => {
           </div>
         </details>
 
+        <details class="rule-cluster" open>
+          <summary>
+            <span class="rule-role-mark">警</span>
+            <span
+              ><strong>{{ ui.sheriffRulesName }}</strong
+              ><small>{{ ui.sheriffRulesDescription }}</small></span
+            >
+            <b>{{ rules.sheriffElection ? 2 : 1 }} 项</b>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5" /></svg>
+          </summary>
+          <div class="rule-list">
+            <div class="rule-row">
+              <div>
+                <strong>{{ ui.sheriffElectionRuleTitle }}</strong
+                ><small>{{ ui.sheriffElectionRuleDescription }}</small>
+              </div>
+              <div class="segment-control" role="group" :aria-label="ui.sheriffElectionRuleTitle">
+                <button
+                  type="button"
+                  data-testid="sheriff-election-on"
+                  :class="{ active: rules.sheriffElection }"
+                  @click="setBoolean('sheriffElection', true)"
+                >
+                  {{ ui.sheriffElectionOn }}
+                </button>
+                <button
+                  type="button"
+                  data-testid="sheriff-election-off"
+                  :class="{ active: !rules.sheriffElection }"
+                  @click="setBoolean('sheriffElection', false)"
+                >
+                  {{ ui.sheriffElectionOff }}
+                </button>
+              </div>
+            </div>
+            <div v-if="rules.sheriffElection" class="rule-row">
+              <div>
+                <strong>{{ ui.sheriffAllRunRuleTitle }}</strong
+                ><small>{{ ui.sheriffAllRunRuleDescription }}</small>
+              </div>
+              <div class="segment-control" role="group" :aria-label="ui.sheriffAllRunRuleTitle">
+                <button
+                  type="button"
+                  data-testid="sheriff-all-run-speeches"
+                  :class="{ active: rules.sheriffSpeechesWhenAllRun }"
+                  @click="setBoolean('sheriffSpeechesWhenAllRun', true)"
+                >
+                  {{ ui.sheriffAllRunSpeeches }}
+                </button>
+                <button
+                  type="button"
+                  data-testid="sheriff-all-run-skip"
+                  :class="{ active: !rules.sheriffSpeechesWhenAllRun }"
+                  @click="setBoolean('sheriffSpeechesWhenAllRun', false)"
+                >
+                  {{ ui.sheriffAllRunSkip }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </details>
+
         <details class="rule-cluster">
           <summary>
             <span class="rule-role-mark rule-role-mark--global">双</span>

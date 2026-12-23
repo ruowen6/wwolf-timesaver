@@ -661,6 +661,28 @@
   font-size: var(--text-sm);
 }
 
+.game-page--night .vote-tally {
+  border-color: var(--color-night-line);
+  background: var(--color-night-surface);
+}
+
+.game-page--night .vote-tally li {
+  border-color: var(--color-night-line);
+}
+
+.game-page--night .vote-tally li.leading {
+  border-color: var(--color-sun);
+}
+
+.game-page--night .vote-tally small,
+.game-page--night .vote-tally p {
+  color: var(--color-night-muted);
+}
+
+.game-page--night .vote-announcement {
+  color: var(--color-ink);
+}
+
 .ballot-backdrop {
   position: fixed;
   z-index: 60;

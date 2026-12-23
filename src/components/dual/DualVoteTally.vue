@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { DualVoteRecord } from '@/domain/dualVoting'
+import type { DualVoteCount } from '@/domain/dualVoting'
 import { renderVoteVoters } from '@/i18n'
 
-defineProps<{ record: DualVoteRecord; title: string }>()
+defineProps<{ record: DualVoteCount; title: string }>()
 </script>
 
 <template>

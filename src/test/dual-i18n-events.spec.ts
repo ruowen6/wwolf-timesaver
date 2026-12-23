@@ -92,6 +92,8 @@ describe('双身份本地化与结构化存档', () => {
         witchCanUseBothPotions: false,
         bombBeforeDawnShots: false,
         bombDeathAllowsSkills: null,
+        sheriffElection: true,
+        sheriffSpeechesWhenAllRun: true,
       }),
     ).toThrow(/bombDeathAllowsSkills/)
   })

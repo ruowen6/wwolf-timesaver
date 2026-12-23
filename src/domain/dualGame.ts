@@ -92,6 +92,9 @@ export interface DualMatchVariantDraft {
   bombBeforeDawnShots: boolean
   /** Whether a card killed by the bomb may still use its death skill (shot, charm link). */
   bombDeathAllowsSkills: boolean | null
+  sheriffElection: boolean
+  /** When seats 2–7 all run, nobody can vote: hold the speeches anyway, or announce it at once. */
+  sheriffSpeechesWhenAllRun: boolean
 }
 
 export interface DualMatchVariants extends Omit<DualMatchVariantDraft, 'bombDeathAllowsSkills'> {

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { firstDualBoardPreset } from '@/domain/dualBoardPresets'
 import { defaultDualConfig } from '@/mocks/dualBoard'
 import { useDualGameStore } from '@/stores/dualGame'
-import { exileByVote } from '@/test/dualVoteHelper'
+import { electSheriff, exileByVote } from '@/test/dualVoteHelper'
 import { mountView } from '@/test/viewHarness'
 import DualGameView from '@/views/DualGameView.vue'
 import DualSetupView from '@/views/DualSetupView.vue'
@@ -249,9 +249,9 @@ describe('双身份游戏 Mock', () => {
     expect(game.settlementWindow?.pendingDeaths).toEqual([])
     expect(game.identityLifecycle(7, 'upper')).toBe('active')
     expect(game.activeIdentityBySeat(7)).toEqual({ slot: 'upper', roleId: 'villager' })
-    expect(game.confirmSheriff(1)).toBe(false)
+    expect(game.confirmSheriffSignup([1])).toBe(false)
 
-    expect(game.confirmSheriff(7)).toBe(true)
+    expect(electSheriff(game, 7)).toBe(true)
     expect(game.settlementWindow?.status).toBe('awaiting-close')
     expect(game.identityLifecycle(7, 'upper')).toBe('pending-death')
     expect(game.identityLifecycle(7, 'lower')).toBe('dormant')
@@ -293,7 +293,7 @@ describe('双身份游戏 Mock', () => {
     ])
 
     game.resolveNight()
-    game.confirmSheriff(2)
+    electSheriff(game, 2)
 
     expect(game.settlementWindow?.pendingDeaths).toEqual([
       expect.objectContaining({
@@ -327,7 +327,7 @@ describe('双身份游戏 Mock', () => {
     completeFirstNightRegistration(game)
 
     game.resolveNight()
-    game.confirmSheriff(2)
+    electSheriff(game, 2)
     expect(game.settlementWindow?.pendingDeaths).toHaveLength(1)
 
     expect(game.undo()).toBe(true)
@@ -405,7 +405,7 @@ describe('双身份游戏 Mock', () => {
     expect(game.identityResource('4:upper', 'poison')).toBe(1)
 
     game.resolveNight()
-    game.confirmSheriff(2)
+    electSheriff(game, 2)
     expect(game.settlementWindow?.pendingDeaths).toEqual([])
     expect(game.settlementWindow?.effects.map((effect) => effect.status)).toEqual([
       'prevented',

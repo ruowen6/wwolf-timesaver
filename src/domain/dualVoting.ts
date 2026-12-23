@@ -23,33 +23,59 @@ export interface DualVoteTotal {
   crowBonus: number
 }
 
-export interface DualVoteRecord {
+/** One counted vote, whether it was for exile or for sheriff. */
+export interface DualVoteCount {
   stage: DualVoteStage
   ballots: DualBallot[]
   /** Targets that received votes, highest first. */
   totals: DualVoteTotal[]
   abstainedSeats: number[]
   leadingSeats: number[]
+}
+
+export interface DualVoteRecord extends DualVoteCount {
   outcome: DualVoteOutcome
 }
 
 export const sheriffVoteWeight = 1.5
 export const crowBonusVotes = 1
 
-/** Counts one exile vote. The crow's bonus counts even when nobody else voted for that seat. */
-export const tallyDayVote = ({
+/** Ballots that still count, in case Super Admin changed a card while votes were entered. */
+export const countableBallots = (
+  ballots: DualBallot[],
+  voterSeats: number[],
+  candidateSeats: number[],
+) =>
+  ballots.filter(
+    ({ voterSeat, targetSeat }) =>
+      voterSeats.includes(voterSeat) &&
+      (targetSeat === null || candidateSeats.includes(targetSeat)),
+  )
+
+/** Whether every voter has exactly one ballot, for a valid target or as an abstention. */
+export const isCompleteVote = (
+  ballots: DualBallot[],
+  voterSeats: number[],
+  candidateSeats: number[],
+) =>
+  ballots.length === voterSeats.length &&
+  new Set(ballots.map((ballot) => ballot.voterSeat)).size === voterSeats.length &&
+  countableBallots(ballots, voterSeats, candidateSeats).length === ballots.length
+
+/** Counts ballots. The crow's bonus counts even when nobody else voted for that seat. */
+export const countVotes = ({
   stage,
   ballots,
   candidates,
-  sheriffSeat,
-  crowMarkedSeat,
+  sheriffSeat = null,
+  crowMarkedSeat = null,
 }: {
   stage: DualVoteStage
   ballots: DualBallot[]
   candidates: DualVoteCandidate[]
-  sheriffSeat: number | null
-  crowMarkedSeat: number | null
-}): DualVoteRecord => {
+  sheriffSeat?: number | null
+  crowMarkedSeat?: number | null
+}): DualVoteCount => {
   const totals = candidates
     .map(({ seat, identityId }): DualVoteTotal => {
       const voterSeats = ballots
@@ -84,7 +110,12 @@ export const tallyDayVote = ({
       .map((ballot) => ballot.voterSeat)
       .sort((first, second) => first - second),
     leadingSeats,
-    outcome:
-      leadingSeats.length === 0 ? 'no-votes' : leadingSeats.length === 1 ? 'exile' : 'tie',
   }
+}
+
+/** Counts one exile vote. Unlike a sheriff election, it always weighs the sheriff and the crow. */
+export const tallyDayVote = (vote: Required<Parameters<typeof countVotes>[0]>): DualVoteRecord => {
+  const count = countVotes(vote)
+  const leaders = count.leadingSeats.length
+  return { ...count, outcome: leaders === 0 ? 'no-votes' : leaders === 1 ? 'exile' : 'tie' }
 }
