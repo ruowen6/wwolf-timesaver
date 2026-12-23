@@ -543,6 +543,21 @@ describe('首夜结算推迟后的跨夜处理', () => {
     ])
   })
 
+  it('双爆时三夜都命中同一张牌，只死一次，按最早的那一夜死亡', () => {
+    const game = twoWolfElection([4, 5, 6], { wolf: 6 })
+    explode(game, 2)
+    nextMorning(game, { wolf: 6 })
+    explode(game, 3)
+    nextMorning(game, { poison: 6 })
+    announce(game)
+    expect(reports(game)).toEqual([
+      { night: 1, lastWords: true, dead: ['6:upper'] },
+      { night: 2, lastWords: false, dead: [] },
+      { night: 3, lastWords: false, dead: [] },
+    ])
+    expect(game.activeIdentityBySeat(6)?.slot).toBe('lower')
+  })
+
   it.each([
     [false, false],
     [true, true],
@@ -622,6 +637,22 @@ describe('首夜结算推迟后的跨夜处理', () => {
       expect(game.settlementWindow?.pendingDeaths).toMatchObject([{ identityKey: '6:upper' }])
     })
 
+    it('双爆时连续顺延，到第三天发言结束后才死亡', () => {
+      const game = twoWolfElection([4, 5, 6], { poison: 1 })
+      explode(game, 2)
+      nextMorning(game)
+      explode(game, 3)
+      expect(due(game)).toEqual([3])
+      nextMorning(game)
+      announce(game)
+      expect(reports(game).flatMap(({ dead }) => dead)).toEqual([])
+      game.confirmDawn()
+      expect(game.identityLifecycle(1, 'god')).toBe('active')
+      game.confirmDaySpeeches()
+      game.resolveDueOldRogueDeaths()
+      expect(game.settlementWindow?.pendingDeaths).toMatchObject([{ identityKey: '1:god' }])
+    })
+
     it('白天发言被自爆打断：当天不死，再顺延一天；复盘写明', () => {
       const game = daySpeech(options, { poison: 6 })
       explode(game, 2)
@@ -681,12 +712,15 @@ describe('首夜结算推迟后的跨夜处理', () => {
       expect(game.silencedSeatsForToday).toEqual([])
     })
 
-    it('连续两天在竞选中自爆时，两夜的禁言都顺延', () => {
+    it('双爆时，三夜被禁言的玩家第三天一起生效', () => {
       const game = silenced()
       nextMorning(game, { silence: 4 })
       explode(game, 3)
-      nextMorning(game, { silence: 5 })
-      expect(game.silencedSeatsForToday).toEqual([4, 5])
+      nextMorning(game, { silence: 6 })
+      announce(game)
+      game.confirmDawn()
+      expect(game.step).toBe('day-speech')
+      expect(game.silencedSeatsForToday).toEqual([4, 5, 6])
     })
 
     it('配置为不顺延时，只剩次夜的禁言', () => {
