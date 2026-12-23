@@ -141,7 +141,7 @@ describe('双身份游戏 Mock', () => {
     await chooseTarget('4')
     await chooseTarget('4')
     await chooseTarget('abstain')
-    expect(menuTitle()).toBe('1 号投给谁？')
+    expect(menuTitle()).toBe('2 号投给谁？')
     document.body.querySelector<HTMLElement>('.ballot-backdrop')!.dispatchEvent(
       new MouseEvent('mousedown'),
     )
@@ -155,7 +155,7 @@ describe('双身份游戏 Mock', () => {
       '2 号、4 号各 2 票平票，进入 PK',
     )
     expect(wrapper.get('[data-vote-target="2"]').text()).toContain('（3号、4号）')
-    expect(wrapper.get('[data-testid="dual-vote-abstained"]').text()).toBe('弃票：1号、2号、7号')
+    expect(wrapper.get('[data-testid="dual-vote-abstained"]').text()).toBe('弃票：2号、7号')
 
     await wrapper.get('[data-testid="dual-undo"]').trigger('click')
     expect(game.step).toBe('day-vote')

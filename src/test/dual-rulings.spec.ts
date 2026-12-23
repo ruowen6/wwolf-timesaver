@@ -740,23 +740,60 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
         crowMarkedSeat: 5,
         crowMarkedRound: 2,
       })
-      castVotes(game, { 1: 4, 2: 4 })
+      castVotes(game, { 2: 4, 6: 4 })
       expect(totals(game)).toEqual([
         [4, 2],
         [5, 1],
       ])
       expect(game.undo()).toBe(true)
-      castVotes(game, { 1: 4, 2: 4, 7: 5 })
+      castVotes(game, { 2: 4, 6: 4, 7: 5 })
       expect(game.dayVoteRecord?.outcome).toBe('tie')
       game.confirmVoteResult()
-      expect(game.dayVoteVoterSeats).toEqual([1, 2, 3, 6, 7])
+      expect(game.dayVoteVoterSeats).toEqual([2, 3, 6, 7])
 
-      castVotes(game, { 1: 4, 2: 4, 3: 5 })
+      castVotes(game, { 2: 4, 6: 4, 3: 5 })
       expect(game.dayVoteRecord?.stage).toBe('pk')
       expect(totals(game)).toEqual([
         [5, 2.5],
         [4, 2],
       ])
+    })
+
+    it('1 号上帝不投票，但仍可以被投出局', () => {
+      const game = voting()
+      expect(game.dayVoteVoterSeats).toEqual([2, 3, 4, 5, 6, 7])
+      const withModeratorBallot = [1, 2, 3, 4, 5, 6, 7].map((voterSeat) => ({
+        voterSeat,
+        targetSeat: null,
+      }))
+      expect(game.submitDayVote(withModeratorBallot)).toBe(false)
+
+      expect(castVotes(game, { 2: 1, 3: 1 })).toBe(true)
+      expect(game.confirmVoteResult()).toBe(true)
+      expect(game.selections.exileTargetIdentityKey).toBe('1:god')
+    })
+
+    it('录票时 1 号标为不投票且不能点选', async () => {
+      const { wrapper } = await mountView(DualGameView, '/dual/game', () => {
+        voting()
+      })
+      const moderator = wrapper.get('.ballot-board [data-seat="1"]')
+      expect(moderator.text()).toContain('不投票')
+      expect(moderator.attributes('disabled')).toBeDefined()
+      expect(wrapper.get('[data-testid="dual-ballot-progress"]').text()).toMatch(/0\s*\/\s*6 人/)
+      wrapper.unmount()
+    })
+
+    it('存活玩家全部上了 PK 台时没人能投票，本轮无人出局', () => {
+      const game = voting()
+      castVotes(game, { 2: 3, 3: 2, 4: 5, 5: 4, 6: 7, 7: 6 })
+      expect(game.confirmVoteResult()).toBe(true)
+      expect(game.dayVoteTieCandidateSeats).toEqual([2, 3, 4, 5, 6, 7])
+      expect(game.dayVoteVoterSeats).toEqual([])
+      expect(castVotes(game, {})).toBe(true)
+      expect(game.confirmVoteResult()).toBe(true)
+      expect(game.step).toBe('day-result')
+      expect(game.selections.exileTarget).toBeNull()
     })
 
     it('必须每人一票或弃票；全部弃票时无人出局', () => {
@@ -774,24 +811,24 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
     it('首次投票平票时先询问定序王子；发动则全部重投，不发动才进 PK，PK 后不再问', () => {
       const prince = { 6: { upper: 'sequence_prince', lower: 'idiot' } } satisfies Assignments
       const used = voting({ assignments: prince })
-      castVotes(used, { 1: 2, 3: 4 })
+      castVotes(used, { 5: 2, 3: 4 })
       used.confirmVoteResult()
       expect(used.step).toBe('sequence-prince-decision')
       expect(used.confirmSequencePrince(true)).toBe(true)
       expect(used.step).toBe('day-vote')
       expect(used.dayVoteTieCount).toBe(0)
-      expect(used.dayVoteVoterSeats).toHaveLength(7)
+      expect(used.dayVoteVoterSeats).toEqual([2, 3, 4, 5, 6, 7])
       expect(used.events.at(-1)).toMatchObject({
         payload: { decision: 'revote', originalTargetIdentityIds: ['2:upper', '4:upper'] },
       })
 
       setActivePinia(createPinia())
       const declined = voting({ assignments: prince })
-      castVotes(declined, { 1: 2, 3: 4 })
+      castVotes(declined, { 5: 2, 3: 4 })
       declined.confirmVoteResult()
       expect(declined.confirmSequencePrince(false)).toBe(true)
       expect(declined.dayVoteTieCandidateSeats).toEqual([2, 4])
-      castVotes(declined, { 1: 2 })
+      castVotes(declined, { 5: 2 })
       declined.confirmVoteResult()
       expect(declined.step).toBe('day-result')
     })
@@ -813,7 +850,7 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
         game.endGame('good')
       })
       expect(wrapper.text()).toContain(
-        '第一次投票：5号上牌猎人 2 票（2号、乌鸦 +1 票）；4号上牌女巫 1 票（3号）；弃票：1、4、5、6、7。5 号 2 票出局。',
+        '第一次投票：5号上牌猎人 2 票（2号、乌鸦 +1 票）；4号上牌女巫 1 票（3号）；弃票：4、5、6、7。5 号 2 票出局。',
       )
       wrapper.unmount()
     })

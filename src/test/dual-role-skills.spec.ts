@@ -123,10 +123,10 @@ describe('双身份实际角色技能', () => {
     expect(game.confirmVoteResult()).toBe(true)
     expect(game.step).toBe('day-vote')
     expect(game.dayVoteTieCandidateSeats).toEqual([2, 4])
-    expect(game.dayVoteVoterSeats).toEqual([1, 3, 5, 6, 7])
+    expect(game.dayVoteVoterSeats).toEqual([3, 5, 6, 7])
     expect(castVotes(game, { 5: 3 })).toBe(false)
     expect(
-      game.submitDayVote([1, 2, 3, 5, 6].map((voterSeat) => ({ voterSeat, targetSeat: null }))),
+      game.submitDayVote([2, 3, 5, 6].map((voterSeat) => ({ voterSeat, targetSeat: null }))),
     ).toBe(false)
 
     expect(castVotes(game, { 3: 2, 5: 4 })).toBe(true)

@@ -802,9 +802,11 @@ export const useDualGameStore = defineStore('dual-game', {
       const roleId = roleIdForIdentityKey(state, state.currentDeathShotIdentityKey)
       return roleId === 'hunter' || roleId === 'wolf_king' ? roleId : null
     },
+    /** The moderator (seat 1) never votes, but can still be voted out. */
     seatCanVote:
       (state) =>
       (seat: number): boolean => {
+        if (seat === 1) return false
         const identity = activeIdentity(state, seat)
         return Boolean(
           identity && !state.noVoteIdentityKeys.includes(dualIdentityKey(seat, identity.slot)),

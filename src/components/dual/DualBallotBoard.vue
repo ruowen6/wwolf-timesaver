@@ -21,6 +21,7 @@ const tally = computed(() => game.tallyBallots(props.modelValue))
 const seatViews = computed<SeatView[]>(() =>
   game.seats.map((number) => {
     if (!game.activeIdentityBySeat(number)) return { number, dead: true }
+    if (number === 1) return { number, statusLabel: '不投票', unavailableReason: '上帝不投票' }
     if (!game.dayVoteVoterSeats.includes(number)) {
       return game.seatCanVote(number)
         ? { number, statusLabel: 'PK 台', unavailableReason: 'PK 台上的玩家不能投票' }

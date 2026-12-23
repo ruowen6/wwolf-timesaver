@@ -79,7 +79,7 @@ describe('双身份本地存档', () => {
   it('每一步自动保存；刷新后恢复到同一步，状态和“上一步”历史都一致', async () => {
     const before = startMatch()
     playToFirstVote(before)
-    castVotes(before, { 1: 2, 3: 2 })
+    castVotes(before, { 3: 2, 4: 2 })
     await nextTick()
     const expected = plainState(before)
 
