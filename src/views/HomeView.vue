@@ -1,14 +1,47 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import ActionConfirmDialog from '@/components/common/ActionConfirmDialog.vue'
 import AppButton from '@/components/common/AppButton.vue'
+import { renderWinner } from '@/i18n'
 import { useDualGameStore } from '@/stores/dualGame'
+import { useDualSaveStore } from '@/stores/dualSave'
 import { useGameStore } from '@/stores/game'
 
 const router = useRouter()
 const game = useGameStore()
 const dualGame = useDualGameStore()
+const save = useDualSaveStore()
 const isDualMode = computed(() => game.mode === 'dual')
+const confirmingRemoval = ref(false)
+const savedDescription = computed(() => {
+  if (!save.summary) return ''
+  const { round, savedAt, winner } = save.summary
+  const time = new Date(savedAt).toLocaleString('zh-CN', {
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  const progress =
+    winner === null
+      ? `进行到第 ${round} 轮`
+      : winner === 'ongoing'
+        ? '已结束，未判定胜负'
+        : `已结束，${renderWinner(winner, 'zh-CN')}`
+  return `${progress} · ${time}保存`
+})
+
+onMounted(() => save.refresh())
+
+const resumeGame = async () => {
+  if (save.resume()) await router.push(save.summary?.winner ? '/dual/summary' : '/dual/game')
+}
+
+const removeSave = () => {
+  save.remove()
+  confirmingRemoval.value = false
+}
 
 const createGame = async () => {
   game.createGame()
@@ -52,7 +85,41 @@ const createGame = async () => {
         <p v-else class="home-description">
           上牌先行、下牌接替。登记两张身份，跟随当前生效牌主持行动，并分别追踪每条生命。
         </p>
-        <AppButton block data-testid="create-game" @click="createGame">
+        <section
+          v-if="isDualMode && (save.summary || save.problem)"
+          class="saved-game"
+          aria-label="上一局存档"
+          data-testid="dual-saved-game"
+        >
+          <template v-if="save.summary">
+            <strong>{{ save.summary.winner ? '上一局的复盘' : '上一局还没结束' }}</strong>
+            <small>{{ savedDescription }}</small>
+            <AppButton block data-testid="dual-resume" @click="resumeGame">
+              {{ save.summary.winner ? '查看上一局复盘' : '继续上一局' }}
+            </AppButton>
+          </template>
+          <template v-else>
+            <strong>上一局存档无法读取</strong>
+            <small>{{
+              save.problem === 'incompatible'
+                ? '这份存档来自不兼容的版本，不能继续。删除后不影响开始新游戏。'
+                : '存档内容已损坏，不能继续。删除后不影响开始新游戏。'
+            }}</small>
+          </template>
+          <AppButton
+            block
+            variant="quiet"
+            data-testid="dual-remove-save"
+            @click="confirmingRemoval = true"
+            >删除存档</AppButton
+          >
+        </section>
+        <AppButton
+          block
+          :variant="isDualMode && save.summary ? 'secondary' : 'primary'"
+          data-testid="create-game"
+          @click="createGame"
+        >
           {{ isDualMode ? '开始双身份游戏' : '创建新游戏' }}
           <span aria-hidden="true">→</span>
         </AppButton>
@@ -64,10 +131,24 @@ const createGame = async () => {
             <path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6l-7-3Z" />
             <path d="m9 12 2 2 4-5" />
           </svg>
-          本地运行，身份与选择不会上传。Phase 1 暂不保存刷新后的进度。
+          {{
+            isDualMode
+              ? '本地运行，不会上传。对局每一步自动保存在这台设备的浏览器里。'
+              : '本地运行，身份与选择不会上传。Phase 1 暂不保存刷新后的进度。'
+          }}
         </p>
       </div>
     </section>
+
+    <ActionConfirmDialog
+      :open="confirmingRemoval"
+      title="删除上一局存档吗？"
+      description="身份、行动和复盘记录都会从这台设备删除，无法恢复。"
+      confirm-label="删除存档"
+      tone="danger"
+      @cancel="confirmingRemoval = false"
+      @confirm="removeSave"
+    />
 
     <section class="how-it-works" aria-labelledby="how-title">
       <span class="section-kicker">一盏灯，带完一局</span>

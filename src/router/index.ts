@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useDualGameStore } from '@/stores/dualGame'
+import { useDualSaveStore } from '@/stores/dualSave'
 import { useGameStore } from '@/stores/game'
 
 const router = createRouter({
@@ -64,6 +65,13 @@ const router = createRouter({
 router.beforeEach((to) => {
   const game = useGameStore()
   const dualGame = useDualGameStore()
+  // After a reload the match is only in the save, so bring it back before checking the route.
+  if (
+    (to.name === 'dual-game' || to.name === 'dual-summary') &&
+    (!game.created || !dualGame.configConfirmed)
+  ) {
+    useDualSaveStore().resume()
+  }
   if (to.name === 'dual-setup' && (game.mode !== 'dual' || !game.created)) {
     game.setGameMode('dual')
     game.createGame()

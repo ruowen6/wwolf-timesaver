@@ -126,41 +126,44 @@ export interface ActiveIdentity {
   roleId: DualRoleId
 }
 
-export type DualGameStep =
-  | 'night-intro'
-  | 'gold-babies'
-  | 'wolves'
-  | 'wolf-beauty-charm'
-  | 'seer'
-  | 'seer-result'
-  | 'witch-info'
-  | 'witch-save'
-  | 'witch-poison'
-  | 'hunter-check'
-  | 'wolf-king-check'
-  | 'elder'
-  | 'hidden-wolf-action'
-  | 'crow'
-  | 'gravedigger'
-  | 'sequence-prince'
-  | 'bomb'
-  | 'idiot'
-  | 'old-rogue'
-  | 'hidden-wolf-learn'
-  | 'night-resolve'
-  | 'sheriff-election'
-  | 'death-shot'
-  | 'sheriff-transfer'
-  | 'dawn'
-  | 'dawn-shots'
-  | 'bomb-resolve'
-  | 'old-rogue-resolve'
-  | 'day-vote'
-  | 'vote-result'
-  | 'sequence-prince-decision'
-  | 'idiot-reveal'
-  | 'day-result'
-  | 'game-over'
+export const dualGameSteps = [
+  'night-intro',
+  'gold-babies',
+  'wolves',
+  'wolf-beauty-charm',
+  'seer',
+  'seer-result',
+  'witch-info',
+  'witch-save',
+  'witch-poison',
+  'hunter-check',
+  'wolf-king-check',
+  'elder',
+  'hidden-wolf-action',
+  'crow',
+  'gravedigger',
+  'sequence-prince',
+  'bomb',
+  'idiot',
+  'old-rogue',
+  'hidden-wolf-learn',
+  'night-resolve',
+  'sheriff-election',
+  'death-shot',
+  'sheriff-transfer',
+  'dawn',
+  'dawn-shots',
+  'bomb-resolve',
+  'old-rogue-resolve',
+  'day-vote',
+  'vote-result',
+  'sequence-prince-decision',
+  'idiot-reveal',
+  'day-result',
+  'game-over',
+] as const
+
+export type DualGameStep = (typeof dualGameSteps)[number]
 
 export interface DualSelections {
   wolfTarget: number | null

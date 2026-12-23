@@ -820,6 +820,25 @@ describe('2026-12-22 至 23 日确认的双身份规则', () => {
   })
 
   describe('夜间信息与目标限制', () => {
+    it('撤销最后一次身份登记后，可以重新登记', async () => {
+      const { wrapper } = await mountView(DualGameView, '/dual/game', () => {
+        const game = configureFixed()
+        game.$patch({
+          assignments: fixedAssignments({ 3: { upper: null, lower: 'wolf_king' } }),
+          moderatorRole: 'old_rogue',
+          goldBabyMarkers: [6],
+          step: 'seer',
+        })
+        game.registerRole('seer', ['3:upper'])
+      })
+      const game = useDualGameStore()
+      expect(game.identityConfirmed).toBe(true)
+      await wrapper.get('[data-testid="dual-undo"]').trigger('click')
+      expect(game.identityConfirmed).toBe(false)
+      expect(wrapper.text()).toContain('登记预言家身份牌')
+      wrapper.unmount()
+    })
+
     it('昨天无人放逐时，守墓人看不到更早的放逐身份', () => {
       const game = readyFixed({ dead: ['3:upper', '5:upper'] })
       game.$patch({ step: 'dawn' })

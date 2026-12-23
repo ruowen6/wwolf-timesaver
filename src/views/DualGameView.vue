@@ -20,17 +20,23 @@ import type { SeatView } from '@/domain/game'
 import { renderGameResultReason, renderVoteAnnouncement } from '@/i18n'
 import { dualRoleById } from '@/presentation/dualCards'
 import { useDualGameStore } from '@/stores/dualGame'
+import { useDualSaveStore } from '@/stores/dualSave'
 
 const game = useDualGameStore()
+const save = useDualSaveStore()
 const router = useRouter()
 const selected = ref<string[]>([])
 const selectedGoldBabySeats = ref<number[]>([])
-const enteredBallots = ref<DualBallot[]>([])
 const choice = ref<boolean | null>(null)
 const viewedPrivateInfo = ref(false)
 const error = ref('')
 const notice = ref('')
 const pierce = ref(false)
+const saveLabel = computed(() => {
+  if (save.writeStatus === 'failed') return '无法保存到本机，刷新会丢失进度'
+  if (save.writeStatus === 'trimmed') return '已自动保存，较早的“上一步”未保存'
+  return '已自动保存到本机'
+})
 const victoryCandidateReason = computed(() =>
   game.currentVictoryCandidate
     ? renderGameResultReason(game.currentVictoryCandidate.reason, 'zh-CN')
@@ -81,12 +87,12 @@ const goldBabySeatViews = computed<SeatView[]>(() => game.playerSeats.map((numbe
 /** Ballots that still count, in case Super Admin changed a card while votes were entered. */
 const ballots = computed<DualBallot[]>({
   get: () =>
-    enteredBallots.value.filter(
+    game.dayVoteBallots.filter(
       ({ voterSeat, targetSeat }) =>
         game.dayVoteVoterSeats.includes(voterSeat) &&
         (targetSeat === null || game.dayVoteCandidateSeats.includes(targetSeat)),
     ),
-  set: (value) => (enteredBallots.value = value),
+  set: (value) => game.setBallotDraft(value),
 })
 const voteAnnouncement = computed(() =>
   game.dayVoteRecord ? renderVoteAnnouncement(game.dayVoteRecord, 'zh-CN') : '',
@@ -505,8 +511,6 @@ const resetControls = () => {
   viewedPrivateInfo.value = false
   choice.value = null
   selectedGoldBabySeats.value = game.step === 'gold-babies' ? [...game.goldBabyMarkers] : []
-  enteredBallots.value =
-    game.step === 'day-vote' ? game.dayVoteBallots.map((ballot) => ({ ...ballot })) : []
   if (registrationRoleId.value) {
     selected.value = game.identityKeysByRole(registrationRoleId.value)
     return
@@ -883,7 +887,7 @@ const showRoundTable = computed(
         }}
       </span>
       <div class="game-topline-tools">
-        <SaveStatus />
+        <SaveStatus :label="saveLabel" />
         <GodToolbox />
       </div>
     </div>

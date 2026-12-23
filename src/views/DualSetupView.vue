@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import ActionConfirmDialog from '@/components/common/ActionConfirmDialog.vue'
 import AppButton from '@/components/common/AppButton.vue'
@@ -15,9 +15,11 @@ import { defaultDualConfig } from '@/mocks/dualBoard'
 import { localeMessages } from '@/i18n'
 import { dualRoleById, dualRoleGroups } from '@/presentation/dualCards'
 import { useDualGameStore } from '@/stores/dualGame'
+import { useDualSaveStore } from '@/stores/dualSave'
 
 const router = useRouter()
 const game = useDualGameStore()
+const save = useDualSaveStore()
 const ui = localeMessages['zh-CN'].ui
 const participantCount = ref(7)
 const roleCounts = reactive<Record<DualRoleId, number>>({
@@ -112,6 +114,9 @@ const movePriority = (roleId: DualRoleId, direction: -1 | 1) => {
   ;[next[index], next[target]] = [next[target]!, next[index]!]
   rules.rolePriority = next
 }
+
+const overwritesUnfinishedGame = computed(() => save.summary !== null && !save.summary.winner)
+onMounted(() => save.refresh())
 
 const confirmSetup = async () => {
   if (!canConfirm.value) return
@@ -540,7 +545,7 @@ const confirmSetup = async () => {
     <ActionConfirmDialog
       :open="showConfirm"
       title="开始这局双身份游戏吗？"
-      :description="`${participantCount} 个座位：1号上帝、${seatCount} 个双牌玩家，共${identityCount}张身份牌。角色第一次睁眼时直接登记牌位并继续行动。`"
+      :description="`${participantCount} 个座位：1号上帝、${seatCount} 个双牌玩家，共${identityCount}张身份牌。角色第一次睁眼时直接登记牌位并继续行动。${overwritesUnfinishedGame ? '上一局还没结束，它的存档会被覆盖。' : ''}`"
       confirm-label="开始游戏"
       @cancel="showConfirm = false"
       @confirm="confirmSetup"

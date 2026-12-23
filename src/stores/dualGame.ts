@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { markRaw } from 'vue'
 import type {
   ActiveIdentity,
   DualCardLifecycle,
@@ -58,7 +59,8 @@ import {
   terminateSettlementWindow,
 } from '@/domain/dualSettlement'
 
-interface DualSnapshot {
+export interface DualSnapshot {
+  identityConfirmed: boolean
   assignments: Record<number, DualSeatAssignment>
   moderatorRole: DualRoleId | null
   goldBabyMarkers: number[]
@@ -118,9 +120,8 @@ interface DelayedOldRogueDeath {
   diesAfterSpeechOnRound: number
 }
 
-interface DualGameState extends DualSnapshot {
+export interface DualGameState extends DualSnapshot {
   configConfirmed: boolean
-  identityConfirmed: boolean
   config: DualGameConfig
   identityRole: DualRoleId
   history: DualSnapshot[]
@@ -215,7 +216,7 @@ const usesFirstBoardNightFlow = (state: DualGameState) =>
     (roleId) => roleIsInPlay(state, roleId as DualRoleId),
   )
 
-const initialState = (): DualGameState => ({
+export const createDualGameState = (): DualGameState => ({
   configConfirmed: false,
   identityConfirmed: false,
   config: cloneConfig(defaultDualConfig),
@@ -716,7 +717,7 @@ const detectVictoryCandidateFor =
   }
 
 export const useDualGameStore = defineStore('dual-game', {
-  state: initialState,
+  state: createDualGameState,
 
   getters: {
     seats: (state): number[] => allSeatsFor(state),
@@ -917,6 +918,10 @@ export const useDualGameStore = defineStore('dual-game', {
       this.configConfirmed = true
       this.assignments = emptyAssignments(config.participantCount)
     },
+    /** Replaces the whole match with a saved one that has already been validated. */
+    restore(state: DualGameState) {
+      Object.assign(this.$state, { ...state, history: state.history.map((item) => markRaw(item)) })
+    },
     setIdentityRole(roleId: DualRoleId) {
       this.identityRole = roleId
     },
@@ -1116,6 +1121,7 @@ export const useDualGameStore = defineStore('dual-game', {
     },
     saveCheckpoint() {
       const snapshot: DualSnapshot = {
+        identityConfirmed: this.identityConfirmed,
         assignments: cloneAssignments(this.assignments),
         moderatorRole: this.moderatorRole,
         goldBabyMarkers: [...this.goldBabyMarkers],
@@ -1164,11 +1170,13 @@ export const useDualGameStore = defineStore('dual-game', {
         eventCounter: this.eventCounter,
         result: this.result ? cloneResult(this.result) : null,
       }
-      this.history.push(snapshot)
+      // Snapshots never change, so keep them out of Vue's deep reactivity.
+      this.history.push(markRaw(snapshot))
     },
     undo() {
       const snapshot = this.history.pop()
       if (!snapshot) return false
+      this.identityConfirmed = snapshot.identityConfirmed
       this.assignments = cloneAssignments(snapshot.assignments)
       this.moderatorRole = snapshot.moderatorRole
       this.goldBabyMarkers = [...snapshot.goldBabyMarkers]
@@ -2375,6 +2383,10 @@ export const useDualGameStore = defineStore('dual-game', {
       this.step = 'old-rogue-resolve'
       this.resolveSettlementUntilDecision()
       return true
+    },
+    /** Keeps ballots while they are being entered, so a reload does not lose them. */
+    setBallotDraft(ballots: DualBallot[]) {
+      this.dayVoteBallots = ballots.map((ballot) => ({ ...ballot }))
     },
     /** Records one vote for every eligible seat; an abstention is a ballot without a target. */
     submitDayVote(ballots: DualBallot[]) {
